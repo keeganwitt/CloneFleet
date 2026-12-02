@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "clean": "cargo clean --manifest-path src-tauri/Cargo.toml && node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "preview": "vite preview",
     "tauri": "tauri",
     "release": "node scripts/release.mjs",
