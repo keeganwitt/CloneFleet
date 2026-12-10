@@ -15,6 +15,8 @@ import type {
   Outcome,
   RepoSummary,
   StashEntry,
+  SubmoduleInfo,
+  SubmoduleState,
   WebHost,
 } from "../types";
 import { webUrl } from "../remoteUrls";
@@ -24,12 +26,13 @@ import { ConflictEditor } from "./ConflictEditor";
 import { DiffView, FileDiffList, changeCounts } from "./DiffView";
 import { InteractiveRebasePanel } from "./InteractiveRebasePanel";
 
-export type DetailTab = "changes" | "stashes" | "branches" | "mainBranches";
+export type DetailTab = "changes" | "stashes" | "branches" | "maintenance" | "mainBranches";
 
 const TABS: [DetailTab, string][] = [
   ["changes", "Changes"],
   ["stashes", "Stashes"],
   ["branches", "Branches"],
+  ["maintenance", "Maintenance"],
   ["mainBranches", "Main branches"],
 ];
 
@@ -123,6 +126,9 @@ export function RepoDetailPanel(props: Props) {
             onChanged={props.onSettingsSaved}
             onOpenChanges={() => props.onTabChange("changes")}
           />
+        )}
+        {props.tab === "maintenance" && (
+          <MaintenanceTab path={props.path} onChanged={props.onSettingsSaved} />
         )}
         {props.tab === "mainBranches" && (
           <MainBranchesTab
@@ -1126,6 +1132,124 @@ function BranchDiffView({
         {files.length} file{files.length === 1 ? "" : "s"} changed since it branched from {base}
       </h4>
       <FileDiffList files={files} />
+    </div>
+  );
+}
+
+const SUBMODULE_STATE_LABELS: Record<SubmoduleState, string> = {
+  clean: "up to date",
+  uninitialized: "uninitialized",
+  outOfSync: "out of sync",
+  conflict: "conflict",
+};
+
+function MaintenanceTab({ path, onChanged }: { path: string; onChanged: () => void }) {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<Outcome>();
+
+  const submodules = useLoad<SubmoduleInfo[]>(() => api.listSubmodules(path), [path, refreshKey]);
+
+  const runMaintenance = async (
+    label: string,
+    action:
+      | { type: "updateSubmodules" }
+      | { type: "runGc"; aggressive?: boolean }
+      | { type: "lfsPull" }
+      | { type: "lfsPrune" },
+  ) => {
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const result = await api.runAction(path, action);
+      recordAction(path, label, result.outcome, result.commands);
+      setFeedback(result.outcome);
+      setRefreshKey((k) => k + 1);
+      onChanged();
+    } catch (error) {
+      setFeedback({ status: "failed", message: errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="changes-tab">
+      {feedback && (
+        <p className={`outcome-${feedback.status}`} role="status">
+          {feedback.message}
+        </p>
+      )}
+      <section>
+        <div className="toolbar">
+          <h3>Submodules</h3>
+          <button
+            disabled={busy}
+            onClick={() => void runMaintenance("Update submodules", { type: "updateSubmodules" })}
+          >
+            Update submodules
+          </button>
+        </div>
+        {submodules.status === "loading" && <p className="muted">Checking submodules…</p>}
+        {submodules.status === "error" && <p className="error">{submodules.error}</p>}
+        {submodules.status === "loaded" && submodules.value.length === 0 && (
+          <p className="muted">No submodules configured.</p>
+        )}
+        {submodules.status === "loaded" && submodules.value.length > 0 && (
+          <ul className="branch-list" aria-label="Submodules">
+            {submodules.value.map((sub) => (
+              <li key={sub.path}>
+                <code>{sub.path}</code>
+                <code>{sub.sha.slice(0, 8)}</code>
+                <span
+                  className={
+                    sub.state === "clean"
+                      ? "outcome-succeeded"
+                      : sub.state === "conflict"
+                        ? "outcome-failed"
+                        : "outcome-skipped"
+                  }
+                >
+                  {SUBMODULE_STATE_LABELS[sub.state]}
+                </span>
+                {sub.describe && <span className="muted">{sub.describe}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section>
+        <h3>Garbage collection &amp; Git LFS</h3>
+        <div className="toolbar">
+          <button
+            disabled={busy}
+            onClick={() => void runMaintenance("Run git gc", { type: "runGc" })}
+          >
+            Run git gc
+          </button>
+          <button
+            disabled={busy}
+            onClick={() =>
+              void runMaintenance("Run aggressive git gc", { type: "runGc", aggressive: true })
+            }
+          >
+            Run aggressive gc
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => void runMaintenance("Git LFS pull", { type: "lfsPull" })}
+          >
+            Git LFS pull
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => void runMaintenance("Git LFS prune", { type: "lfsPrune" })}
+          >
+            Git LFS prune
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

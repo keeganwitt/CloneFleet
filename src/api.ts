@@ -25,6 +25,7 @@ import type {
   RepoHealth,
   RepoSummary,
   StashEntry,
+  SubmoduleInfo,
   UnpushedReport,
   WorkspaceView,
 } from "./types";
@@ -113,6 +114,7 @@ export const api = {
     invoke<RebaseCommit[]>("list_rebase_commits", { path, onto }),
   runInteractiveRebase: (path: string, onto: string, entries: RebasePlanEntry[]) =>
     invoke<ActionResult>("run_interactive_rebase", { path, onto, entries }),
+  listSubmodules: (path: string) => invoke<SubmoduleInfo[]>("list_submodules", { path }),
   saveTextFile: async (defaultName: string, contents: string): Promise<boolean> => {
     const path = await save({ defaultPath: defaultName });
     if (!path) return false;

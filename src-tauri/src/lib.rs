@@ -13,6 +13,7 @@ mod git;
 mod health;
 mod inactive;
 mod launch;
+mod maintenance;
 mod rebase;
 mod remote_health;
 mod remotes;
@@ -41,6 +42,7 @@ use diff::{BranchDiff, FileDiff};
 use git::Git;
 use health::RepoHealth;
 use inactive::{CloneActivity, CloneReview};
+use maintenance::SubmoduleInfo;
 use rebase::{RebaseCommit, RebasePlanEntry};
 use remote_health::{RemoteCheck, RemoteInfo};
 use store::{BranchSettings, Config};
@@ -729,6 +731,18 @@ async fn run_interactive_rebase(
 }
 
 #[tauri::command]
+async fn list_submodules(
+    path: PathBuf,
+    state: State<'_, AppState>,
+) -> Result<Vec<SubmoduleInfo>, String> {
+    let mut git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    maintenance::list_submodules(&mut git)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn clone_activity(
     path: PathBuf,
     state: State<'_, AppState>,
@@ -843,6 +857,7 @@ pub fn run() {
             resolve_conflict,
             list_rebase_commits,
             run_interactive_rebase,
+            list_submodules,
             clone_activity,
             trash_clone
         ])

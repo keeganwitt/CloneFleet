@@ -169,6 +169,8 @@ function mockBackend(settings: BranchSettings = { primary: null, additional: [] 
           })),
           commands: [],
         };
+      case "list_submodules":
+        return [{ path: "libs/core", sha: "abc123456789", state: "outOfSync", describe: "v1.2" }];
       case "plugin:dialog|message":
         return (args.buttons as { OkCancelCustom: [string, string] }).OkCancelCustom[0];
       default:
@@ -460,6 +462,27 @@ describe("RepoDetailPanel", () => {
         action: { type: "abortOperation" },
         runId: null,
       }),
+    );
+  });
+
+  it("lists submodules and runs maintenance actions", async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend();
+    render(<Harness initialTab="maintenance" />);
+
+    expect(await screen.findByText("libs/core")).toBeInTheDocument();
+    expect(screen.getByText("out of sync")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Update submodules" }));
+    await user.click(screen.getByRole("button", { name: "Run git gc" }));
+    await user.click(screen.getByRole("button", { name: "Git LFS prune" }));
+
+    await waitFor(() =>
+      expect(
+        calls
+          .filter((c) => c.cmd === "run_action")
+          .map((c) => (c.args.action as { type: string }).type),
+      ).toEqual(["updateSubmodules", "runGc", "lfsPrune"]),
     );
   });
 });

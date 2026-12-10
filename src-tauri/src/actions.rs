@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::changes::list_changes;
 use crate::fork::{PushPlan, push, push_branch, rebase_fork};
 use crate::git::{CommandRecord, Git, GitError, failure_message};
+use crate::maintenance::{lfs_prune, lfs_pull, run_gc, update_submodules};
 use crate::remotes::{fetch_all, rename_branch, sync_default_branch};
 use crate::status::{
     InProgressOperation, RepoStatus, default_branch, detect_operation, repo_status,
@@ -48,6 +49,13 @@ pub enum Action {
     AbortOperation,
     ContinueOperation,
     SkipOperation,
+    UpdateSubmodules,
+    RunGc {
+        #[serde(default)]
+        aggressive: bool,
+    },
+    LfsPull,
+    LfsPrune,
     Stash {
         #[serde(default)]
         message: Option<String>,
@@ -265,6 +273,10 @@ pub async fn run_action(mut git: Git, action: &Action) -> ActionResult {
         Action::AbortOperation => alone(abort_operation(&mut git).await),
         Action::ContinueOperation => alone(continue_operation(&mut git).await),
         Action::SkipOperation => alone(skip_operation(&mut git).await),
+        Action::UpdateSubmodules => alone(update_submodules(&mut git).await),
+        Action::RunGc { aggressive } => alone(run_gc(&mut git, *aggressive).await),
+        Action::LfsPull => alone(lfs_pull(&mut git).await),
+        Action::LfsPrune => alone(lfs_prune(&mut git).await),
         Action::Stash {
             message,
             include_untracked,
