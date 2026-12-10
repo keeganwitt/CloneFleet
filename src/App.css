@@ -326,8 +326,9 @@ input.days {
 
 .change-list li {
   display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 1px 0;
+  padding: 2px 0;
 }
 
 .change-badge {
@@ -1594,8 +1595,13 @@ select {
 }
 .change-actions {
   display: inline-flex;
+  align-items: center;
   gap: 4px;
   margin-left: auto;
+}
+.branch-list li .change-actions {
+  margin-left: 0;
+  margin-top: 4px;
 }
 .change-actions button {
   padding: 2px 7px;
