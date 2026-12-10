@@ -1,7 +1,13 @@
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { EditorState } from "@codemirror/state";
+import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { recordAction } from "../activityLog";
 import { api } from "../api";
 import type { ConflictFile, ConflictSegment, Outcome } from "../types";
+import { diffWords, type DiffSpan, type HighlightMode, type WhitespaceMode } from "../wordDiff";
+
+export { diffWords };
 
 export interface HunkState {
   resolved: boolean;
@@ -10,93 +16,80 @@ export interface HunkState {
   text: string;
 }
 
-export type WhitespaceMode = "none" | "trim" | "ignore";
-export type HighlightMode = "words" | "lines";
+const cmEditorTheme = EditorView.theme({
+  "&": {
+    fontSize: "12px",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    backgroundColor: "transparent",
+    color: "var(--foreground)",
+  },
+  ".cm-gutters": {
+    backgroundColor: "transparent",
+    color: "var(--muted)",
+    borderRight: "1px solid var(--border)",
+  },
+  ".cm-content": {
+    padding: "6px 0",
+  },
+});
 
-export interface DiffSpan {
-  text: string;
-  changed: boolean;
-}
+function CodeMirrorFullEditor({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  disabled: boolean;
+  onChange: (next: string) => void;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
 
-const MAX_DIFF_TOKENS = 500;
+  useEffect(() => {
+    const parent = hostRef.current;
+    if (!parent) return;
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: value,
+        extensions: [
+          lineNumbers(),
+          history(),
+          keymap.of([...defaultKeymap, ...historyKeymap]),
+          EditorView.lineWrapping,
+          EditorState.readOnly.of(disabled),
+          cmEditorTheme,
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              onChangeRef.current(update.state.doc.toString());
+            }
+          }),
+        ],
+      }),
+    });
+    viewRef.current = view;
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+    // Mount once per full-mode toggle; external resets sync below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled]);
 
-function tokenize(text: string): string[] {
-  return text.match(/\r?\n|[ \t]+|\w+|[^\s\w]+/g) ?? [];
-}
-
-function isIgnorableToken(
-  token: string,
-  index: number,
-  tokens: string[],
-  mode: WhitespaceMode,
-): boolean {
-  if (mode === "none") return false;
-  if (!/^[ \t]+$/.test(token)) return false;
-  if (mode === "ignore") return true;
-  const atLineStart = index === 0 || /\n$/.test(tokens[index - 1]);
-  const atLineEnd = index === tokens.length - 1 || /^\r?\n/.test(tokens[index + 1]);
-  return atLineStart || atLineEnd;
-}
-
-export function diffWords(text: string, reference: string, whitespace: WhitespaceMode): DiffSpan[] {
-  const aTokens = tokenize(text);
-  const bTokens = tokenize(reference);
-  const aIdx: number[] = [];
-  const aVals: string[] = [];
-  for (let i = 0; i < aTokens.length; i++) {
-    if (!isIgnorableToken(aTokens[i], i, aTokens, whitespace)) {
-      aIdx.push(i);
-      aVals.push(aTokens[i]);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const current = view.state.doc.toString();
+    if (current !== value) {
+      view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
     }
-  }
-  const bVals: string[] = [];
-  for (let i = 0; i < bTokens.length; i++) {
-    if (!isIgnorableToken(bTokens[i], i, bTokens, whitespace)) {
-      bVals.push(bTokens[i]);
-    }
-  }
+  }, [value]);
 
-  if (aVals.length > MAX_DIFF_TOKENS || bVals.length > MAX_DIFF_TOKENS) {
-    return [{ text, changed: aVals.join("") !== bVals.join("") }];
-  }
-
-  const m = aVals.length;
-  const n = bVals.length;
-  const dp: Uint16Array[] = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
-  for (let i = m - 1; i >= 0; i--) {
-    for (let j = n - 1; j >= 0; j--) {
-      dp[i][j] =
-        aVals[i] === bVals[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
-
-  const matched = new Set<number>();
-  let i = 0;
-  let j = 0;
-  while (i < m && j < n) {
-    if (aVals[i] === bVals[j]) {
-      matched.add(aIdx[i]);
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      i++;
-    } else {
-      j++;
-    }
-  }
-
-  const spans: DiffSpan[] = [];
-  for (let k = 0; k < aTokens.length; k++) {
-    const ignorable = isIgnorableToken(aTokens[k], k, aTokens, whitespace);
-    const changed = !ignorable && !matched.has(k);
-    const prev = spans[spans.length - 1];
-    if (prev && prev.changed === changed) {
-      prev.text += aTokens[k];
-    } else {
-      spans.push({ text: aTokens[k], changed });
-    }
-  }
-  return spans;
+  return <div ref={hostRef} className="cm-full-editor" aria-label="Merged file content" />;
 }
 
 function HighlightedCode({
@@ -506,14 +499,12 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
 
       <div className="conflict-body">
         {fullMode || conflictCount === 0 ? (
-          <textarea
-            className="conflict-full-editor"
-            aria-label="Merged file content"
+          <CodeMirrorFullEditor
             value={currentContent}
             disabled={busy}
-            onChange={(event) => {
+            onChange={(next) => {
               setFullMode(true);
-              setFullText(event.target.value);
+              setFullText(next);
             }}
           />
         ) : (

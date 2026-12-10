@@ -1,8 +1,11 @@
+import { MergeView } from "@codemirror/merge";
+import { EditorState } from "@codemirror/state";
+import { EditorView, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import type { FileDiff } from "../types";
 import {
-  diffWords,
-  parsePatchSideBySide,
+  diffWithWhitespace,
+  patchToBeforeAfter,
   type HighlightMode,
   type WhitespaceMode,
 } from "../wordDiff";
@@ -54,39 +57,22 @@ export function changeCounts(file: Pick<FileDiff, "additions" | "deletions">): s
   return `+${file.additions} −${file.deletions}`;
 }
 
-function WordHighlightedLine({
-  text,
-  reference,
-  highlight,
-  whitespace,
-  markClass,
-}: {
-  text: string;
-  reference: string;
-  highlight: HighlightMode;
-  whitespace: WhitespaceMode;
-  markClass: string;
-}) {
-  if (highlight === "lines") {
-    return <span className="sbs-code">{text || " "}</span>;
-  }
-  const spans = diffWords(text, reference, whitespace);
-  return (
-    <span className="sbs-code">
-      {spans.length === 0
-        ? " "
-        : spans.map((span, idx) =>
-            span.changed ? (
-              <mark key={idx} className={markClass}>
-                {span.text}
-              </mark>
-            ) : (
-              <span key={idx}>{span.text}</span>
-            ),
-          )}
-    </span>
-  );
-}
+const cmDiffTheme = EditorView.theme({
+  "&": {
+    fontSize: "12px",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    backgroundColor: "transparent",
+    color: "var(--foreground)",
+  },
+  ".cm-gutters": {
+    backgroundColor: "transparent",
+    color: "var(--muted)",
+    borderRight: "1px solid var(--border)",
+  },
+  ".cm-content": {
+    padding: "4px 0",
+  },
+});
 
 export function SideBySideDiffModal({
   files,
@@ -98,9 +84,11 @@ export function SideBySideDiffModal({
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const mountRef = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(initialIndex);
   const [whitespace, setWhitespace] = useState<WhitespaceMode>("none");
   const [highlight, setHighlight] = useState<HighlightMode>("words");
+  const [collapseUnchanged, setCollapseUnchanged] = useState(true);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -111,8 +99,38 @@ export function SideBySideDiffModal({
   }, []);
 
   const file = files[index] ?? files[0];
+  const patch = file?.patch ?? "";
+
+  useEffect(() => {
+    const parent = mountRef.current;
+    if (!parent || !patch.trim()) return;
+    parent.innerHTML = "";
+    const { before, after } = patchToBeforeAfter(patch);
+    const shared = [
+      lineNumbers(),
+      EditorState.readOnly.of(true),
+      EditorView.editable.of(false),
+      EditorView.lineWrapping,
+      cmDiffTheme,
+    ];
+    const view = new MergeView({
+      parent,
+      a: { doc: before, extensions: shared },
+      b: { doc: after, extensions: shared },
+      highlightChanges: highlight === "words",
+      gutter: true,
+      collapseUnchanged: collapseUnchanged ? { margin: 3, minSize: 4 } : undefined,
+      diffConfig:
+        whitespace === "none"
+          ? { scanLimit: 1000 }
+          : { override: (a, b) => diffWithWhitespace(a, b, whitespace) },
+    });
+    return () => {
+      view.destroy();
+    };
+  }, [patch, whitespace, highlight, collapseUnchanged]);
+
   if (!file) return null;
-  const rows = parsePatchSideBySide(file.patch);
   const title = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
 
   return (
@@ -152,6 +170,14 @@ export function SideBySideDiffModal({
           )}
           <span className="spacer" />
           <div className="conflict-toolbar-actions">
+            <label>
+              <input
+                type="checkbox"
+                checked={collapseUnchanged}
+                onChange={(event) => setCollapseUnchanged(event.target.checked)}
+              />{" "}
+              Collapse unchanged
+            </label>
             <select
               aria-label="Ignore differences"
               value={whitespace}
@@ -174,65 +200,17 @@ export function SideBySideDiffModal({
         </div>
 
         <div className="conflict-body">
-          {!file.patch.trim() ? (
+          {!patch.trim() ? (
             <p className="muted" style={{ padding: "16px" }}>
               No textual changes.
             </p>
           ) : (
-            <div className="sbs-grid">
+            <div className="cm-merge-host">
               <div className="sbs-header">
                 <div className="sbs-col-head">Before</div>
                 <div className="sbs-col-head">After</div>
               </div>
-              {rows.map((row, idx) => {
-                if (row.kind === "hunk") {
-                  return (
-                    <div key={idx} className="sbs-hunk">
-                      {row.header}
-                    </div>
-                  );
-                }
-                const leftCls =
-                  row.kind === "removed" || row.kind === "modified"
-                    ? "sbs-cell sbs-removed"
-                    : "sbs-cell";
-                const rightCls =
-                  row.kind === "added" || row.kind === "modified"
-                    ? "sbs-cell sbs-added"
-                    : "sbs-cell";
-                return (
-                  <div key={idx} className="sbs-row">
-                    <div className={leftCls}>
-                      <span className="sbs-lineno">{row.leftLine ?? ""}</span>
-                      {row.kind === "modified" ? (
-                        <WordHighlightedLine
-                          text={row.leftText}
-                          reference={row.rightText}
-                          highlight={highlight}
-                          whitespace={whitespace}
-                          markClass="sbs-word-del"
-                        />
-                      ) : (
-                        <span className="sbs-code">{row.leftText || " "}</span>
-                      )}
-                    </div>
-                    <div className={rightCls}>
-                      <span className="sbs-lineno">{row.rightLine ?? ""}</span>
-                      {row.kind === "modified" ? (
-                        <WordHighlightedLine
-                          text={row.rightText}
-                          reference={row.leftText}
-                          highlight={highlight}
-                          whitespace={whitespace}
-                          markClass="sbs-word-add"
-                        />
-                      ) : (
-                        <span className="sbs-code">{row.rightText || " "}</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              <div ref={mountRef} className="cm-merge-mount" />
             </div>
           )}
           {file.truncated && (

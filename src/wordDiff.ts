@@ -1,3 +1,5 @@
+import { Change, presentableDiff } from "@codemirror/merge";
+
 export type WhitespaceMode = "none" | "trim" | "ignore";
 export type HighlightMode = "words" | "lines";
 
@@ -6,170 +8,125 @@ export interface DiffSpan {
   changed: boolean;
 }
 
-const MAX_DIFF_TOKENS = 500;
-
-function tokenize(text: string): string[] {
-  return text.match(/\r?\n|[ \t]+|\w+|[^\s\w]+/g) ?? [];
+function normalizeWithMap(
+  text: string,
+  mode: WhitespaceMode,
+): { normalized: string; indexMap: number[] } {
+  if (mode === "none") {
+    return {
+      normalized: text,
+      indexMap: Array.from({ length: text.length }, (_, i) => i),
+    };
+  }
+  const indexMap: number[] = [];
+  let normalized = "";
+  if (mode === "ignore") {
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === " " || ch === "\t") continue;
+      normalized += ch;
+      indexMap.push(i);
+    }
+    return { normalized, indexMap };
+  }
+  // mode === "trim": strip leading and trailing horizontal whitespace per line.
+  let offset = 0;
+  const lines = text.split(/(?<=\n)/);
+  for (const line of lines) {
+    const hasCrLf = line.endsWith("\r\n");
+    const hasLf = !hasCrLf && line.endsWith("\n");
+    const eolLen = hasCrLf ? 2 : hasLf ? 1 : 0;
+    const body = line.slice(0, line.length - eolLen);
+    let start = 0;
+    while (start < body.length && (body[start] === " " || body[start] === "\t")) start++;
+    let end = body.length;
+    while (end > start && (body[end - 1] === " " || body[end - 1] === "\t")) end--;
+    for (let i = start; i < end; i++) {
+      normalized += body[i];
+      indexMap.push(offset + i);
+    }
+    for (let i = body.length; i < line.length; i++) {
+      normalized += line[i];
+      indexMap.push(offset + i);
+    }
+    offset += line.length;
+  }
+  return { normalized, indexMap };
 }
 
-function isIgnorableToken(
-  token: string,
-  index: number,
-  tokens: string[],
-  mode: WhitespaceMode,
-): boolean {
-  if (mode === "none") return false;
-  if (!/^[ \t]+$/.test(token)) return false;
-  if (mode === "ignore") return true;
-  const atLineStart = index === 0 || /\n$/.test(tokens[index - 1]);
-  const atLineEnd = index === tokens.length - 1 || /^\r?\n/.test(tokens[index + 1]);
-  return atLineStart || atLineEnd;
+export function diffWithWhitespace(
+  a: string,
+  b: string,
+  whitespace: WhitespaceMode,
+): readonly Change[] {
+  if (whitespace === "none") {
+    return presentableDiff(a, b);
+  }
+  const na = normalizeWithMap(a, whitespace);
+  const nb = normalizeWithMap(b, whitespace);
+  const raw = presentableDiff(na.normalized, nb.normalized);
+  const mapPos = (idx: number, map: number[], origLen: number) =>
+    idx < map.length ? map[idx] : origLen;
+  return raw.map(
+    (c) =>
+      new Change(
+        mapPos(c.fromA, na.indexMap, a.length),
+        mapPos(c.toA, na.indexMap, a.length),
+        mapPos(c.fromB, nb.indexMap, b.length),
+        mapPos(c.toB, nb.indexMap, b.length),
+      ),
+  );
 }
 
 export function diffWords(text: string, reference: string, whitespace: WhitespaceMode): DiffSpan[] {
-  const aTokens = tokenize(text);
-  const bTokens = tokenize(reference);
-  const aIdx: number[] = [];
-  const aVals: string[] = [];
-  for (let i = 0; i < aTokens.length; i++) {
-    if (!isIgnorableToken(aTokens[i], i, aTokens, whitespace)) {
-      aIdx.push(i);
-      aVals.push(aTokens[i]);
-    }
-  }
-  const bVals: string[] = [];
-  for (let i = 0; i < bTokens.length; i++) {
-    if (!isIgnorableToken(bTokens[i], i, bTokens, whitespace)) {
-      bVals.push(bTokens[i]);
-    }
-  }
-
-  if (aVals.length > MAX_DIFF_TOKENS || bVals.length > MAX_DIFF_TOKENS) {
-    return [{ text, changed: aVals.join("") !== bVals.join("") }];
-  }
-
-  const m = aVals.length;
-  const n = bVals.length;
-  const dp: Uint16Array[] = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
-  for (let i = m - 1; i >= 0; i--) {
-    for (let j = n - 1; j >= 0; j--) {
-      dp[i][j] =
-        aVals[i] === bVals[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
-
-  const matched = new Set<number>();
-  let i = 0;
-  let j = 0;
-  while (i < m && j < n) {
-    if (aVals[i] === bVals[j]) {
-      matched.add(aIdx[i]);
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      i++;
-    } else {
-      j++;
-    }
-  }
-
+  if (!text) return [];
+  const changes = diffWithWhitespace(text, reference, whitespace);
   const spans: DiffSpan[] = [];
-  for (let k = 0; k < aTokens.length; k++) {
-    const ignorable = isIgnorableToken(aTokens[k], k, aTokens, whitespace);
-    const changed = !ignorable && !matched.has(k);
-    const prev = spans[spans.length - 1];
-    if (prev && prev.changed === changed) {
-      prev.text += aTokens[k];
-    } else {
-      spans.push({ text: aTokens[k], changed });
+  let cursor = 0;
+  for (const change of changes) {
+    if (change.fromA > cursor) {
+      spans.push({ text: text.slice(cursor, change.fromA), changed: false });
     }
+    if (change.toA > change.fromA) {
+      spans.push({ text: text.slice(change.fromA, change.toA), changed: true });
+    }
+    cursor = Math.max(cursor, change.toA);
+  }
+  if (cursor < text.length) {
+    spans.push({ text: text.slice(cursor), changed: false });
   }
   return spans;
 }
 
-export type SideBySideRow =
-  | { kind: "hunk"; header: string }
-  | {
-      kind: "context" | "removed" | "added" | "modified";
-      leftLine: number | null;
-      rightLine: number | null;
-      leftText: string;
-      rightText: string;
-    };
-
-export function parsePatchSideBySide(patch: string): SideBySideRow[] {
-  const rows: SideBySideRow[] = [];
-  const lines = patch.split("\n");
-  let leftLine = 0;
-  let rightLine = 0;
+export function patchToBeforeAfter(patch: string): { before: string; after: string } {
+  const beforeLines: string[] = [];
+  const afterLines: string[] = [];
   let inHunk = false;
-  let removed: { line: number; text: string }[] = [];
-  let added: { line: number; text: string }[] = [];
+  let hunkCount = 0;
 
-  const flushChanges = () => {
-    const pairs = Math.max(removed.length, added.length);
-    for (let i = 0; i < pairs; i++) {
-      const r = removed[i];
-      const a = added[i];
-      if (r && a) {
-        rows.push({
-          kind: "modified",
-          leftLine: r.line,
-          rightLine: a.line,
-          leftText: r.text,
-          rightText: a.text,
-        });
-      } else if (r) {
-        rows.push({
-          kind: "removed",
-          leftLine: r.line,
-          rightLine: null,
-          leftText: r.text,
-          rightText: "",
-        });
-      } else if (a) {
-        rows.push({
-          kind: "added",
-          leftLine: null,
-          rightLine: a.line,
-          leftText: "",
-          rightText: a.text,
-        });
-      }
-    }
-    removed = [];
-    added = [];
-  };
-
-  for (const line of lines) {
+  for (const line of patch.replace(/\n$/, "").split("\n")) {
     if (line.startsWith("@@ ")) {
-      flushChanges();
+      if (hunkCount > 0) {
+        beforeLines.push("···");
+        afterLines.push("···");
+      }
+      hunkCount++;
       inHunk = true;
-      const match = /@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-      leftLine = match ? Number(match[1]) : 1;
-      rightLine = match ? Number(match[2]) : 1;
-      rows.push({ kind: "hunk", header: line });
       continue;
     }
     if (!inHunk) continue;
     if (line.startsWith("-")) {
-      removed.push({ line: leftLine++, text: line.slice(1) });
+      beforeLines.push(line.slice(1));
     } else if (line.startsWith("+")) {
-      added.push({ line: rightLine++, text: line.slice(1) });
+      afterLines.push(line.slice(1));
     } else if (line.startsWith(" ")) {
-      flushChanges();
       const text = line.slice(1);
-      rows.push({
-        kind: "context",
-        leftLine: leftLine++,
-        rightLine: rightLine++,
-        leftText: text,
-        rightText: text,
-      });
-    } else if (line.startsWith("\\")) {
-      flushChanges();
+      beforeLines.push(text);
+      afterLines.push(text);
     }
   }
-  flushChanges();
-  return rows;
+  return {
+    before: beforeLines.join("\n"),
+    after: afterLines.join("\n"),
+  };
 }
