@@ -50,6 +50,10 @@ Your fleet of Git clones, under one command. A cross-platform desktop app to kee
 | ![Branch commits and changes in the detail panel](docs/screenshots/branch-diff.png)            | ![Remote health results in the Repositories view](docs/screenshots/remotes.png)                           |
 | **Branch details** shows the commits and changes before cleanup.                               | **Remotes** checks URLs and can preview bulk edits.                                                       |
 
+![Three-way conflict editor showing Yours, Result, and Theirs for src/templates.ts in the notifications demo repository](docs/screenshots/conflict-editor.png)
+
+The **three-way conflict editor** lets you compare both versions and edit the result before continuing a Git operation. Here, `notifications` is paused during a rebase.
+
 See the [Disk space review](docs/screenshots/disk-cleanup-review.png) and the [Inactive clones review](docs/screenshots/inactive-review.png) for their removal options and warnings.
 
 The screenshots use the made-up repositories from `pnpm demo`; see [docs/demo.md](docs/demo.md).

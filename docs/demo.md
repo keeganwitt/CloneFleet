@@ -69,17 +69,18 @@ cargo run --manifest-path src-tauri/Cargo.toml --example demo_home -- /tmp/clone
 1. Run `pnpm demo` and resize the window to 1400 × 860 points. Leave the theme on System, or switch it in Settings for a dark capture.
 2. Capture each screen. On macOS, `screencapture -o -l <window id> docs/screenshots/<name>.png` captures just the window (Screen Recording permission is required), or press ⇧⌘4, then Space, then ⌥-click the window.
 
-| File                                        | Screen                                                                                                                                       |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `docs/screenshots/overview.png`             | **Overview**, after the background checks finish                                                                                             |
-| `docs/screenshots/repositories-before.png`  | **Repositories → All repositories**, with no selection                                                                                       |
-| `docs/screenshots/repositories.png`         | The same view with `api-gateway`, `billing-service`, and `design-system` selected                                                            |
-| `docs/screenshots/cleanup.png`              | **Cleanup → Branches & worktrees**, with `docs/storybook-intro`, `chore/eslint-9`, and the `design-system-button-variants` worktree selected |
-| `docs/screenshots/cleanup-review.png`       | **Review 3 items…** from that selection                                                                                                      |
-| `docs/screenshots/branch-diff.png`          | Return to the selection, then open `chore/eslint-9`                                                                                          |
-| `docs/screenshots/remotes.png`              | **Repositories → Remotes** after **Check all remotes**                                                                                       |
-| `docs/screenshots/disk-cleanup.png`         | **Cleanup → Disk space**, with all directory types shown                                                                                     |
-| `docs/screenshots/inactive-clones.png`      | **Cleanup → Inactive clones**, after analysis finishes                                                                                       |
-| `docs/screenshots/disk-cleanup-review.png`  | Select `shared-utils/dist` and open **Review 1 directory…**                                                                                  |
-| `docs/screenshots/disk-cleanup-deleted.png` | On the demo fixture, choose **Delete permanently** and confirm                                                                               |
-| `docs/screenshots/inactive-review.png`      | Select `ml-experiments` and open **Review 1 clone…**                                                                                         |
+| File                                        | Screen                                                                                                                                                                      |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docs/screenshots/overview.png`             | **Overview**, after the background checks finish                                                                                                                            |
+| `docs/screenshots/repositories-before.png`  | **Repositories → All repositories**, with no selection                                                                                                                      |
+| `docs/screenshots/repositories.png`         | The same view with `api-gateway`, `billing-service`, and `design-system` selected                                                                                           |
+| `docs/screenshots/cleanup.png`              | **Cleanup → Branches & worktrees**, with `docs/storybook-intro`, `chore/eslint-9`, and the `design-system-button-variants` worktree selected                                |
+| `docs/screenshots/cleanup-review.png`       | **Review 3 items…** from that selection                                                                                                                                     |
+| `docs/screenshots/branch-diff.png`          | Return to the selection, then open `chore/eslint-9`                                                                                                                         |
+| `docs/screenshots/conflict-editor.png`      | In **Overview**, open **View repositories** on the **Conflicts** row. Click **Resolve…** for `notifications`, select `src/templates.ts`, then click **Resolve conflicts…**. |
+| `docs/screenshots/remotes.png`              | **Repositories → Remotes** after **Check all remotes**                                                                                                                      |
+| `docs/screenshots/disk-cleanup.png`         | **Cleanup → Disk space**, with all directory types shown                                                                                                                    |
+| `docs/screenshots/inactive-clones.png`      | **Cleanup → Inactive clones**, after analysis finishes                                                                                                                      |
+| `docs/screenshots/disk-cleanup-review.png`  | Select `shared-utils/dist` and open **Review 1 directory…**                                                                                                                 |
+| `docs/screenshots/disk-cleanup-deleted.png` | On the demo fixture, choose **Delete permanently** and confirm                                                                                                              |
+| `docs/screenshots/inactive-review.png`      | Select `ml-experiments` and open **Review 1 clone…**                                                                                                                        |
