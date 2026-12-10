@@ -10,6 +10,68 @@ export const BRANCH_CATEGORIES: { value: BranchCategory; label: string }[] = [
   { value: "protected", label: "Protected" },
 ];
 
+export type CleanupSortKey = "item" | "repo" | "reason" | "lastCommit";
+
+export interface CleanupSort {
+  key: CleanupSortKey;
+  direction: "ascending" | "descending";
+}
+
+export interface CleanupSortFields {
+  repo: string;
+  repoLabel: string;
+  name: string;
+  fullName: string;
+  category: BranchCategory;
+  statusLabel: string;
+  reason: string;
+  lastCommitUnix: number | null;
+}
+
+const CATEGORY_RANK: Record<BranchCategory, number> = {
+  merged: 0,
+  remoteDeleted: 1,
+  stale: 2,
+  active: 3,
+  protected: 4,
+};
+
+export function compareCleanupItems(
+  a: CleanupSortFields,
+  b: CleanupSortFields,
+  sort: CleanupSort,
+): number {
+  const byName = a.name.localeCompare(b.name) || a.fullName.localeCompare(b.fullName);
+  const byRepo = a.repoLabel.localeCompare(b.repoLabel) || a.repo.localeCompare(b.repo);
+  const tieBreaker = byName || byRepo;
+  const sign = sort.direction === "ascending" ? 1 : -1;
+
+  switch (sort.key) {
+    case "item":
+      return byName * sign || byRepo;
+    case "repo":
+      return byRepo * sign || byName;
+    case "reason": {
+      const byReason =
+        CATEGORY_RANK[a.category] - CATEGORY_RANK[b.category] ||
+        a.statusLabel.localeCompare(b.statusLabel) ||
+        a.reason.localeCompare(b.reason);
+      return byReason * sign || tieBreaker;
+    }
+    case "lastCommit": {
+      if (a.lastCommitUnix === b.lastCommitUnix) return tieBreaker;
+      if (a.lastCommitUnix === null) return 1;
+      if (b.lastCommitUnix === null) return -1;
+      return (a.lastCommitUnix - b.lastCommitUnix) * sign || tieBreaker;
+    }
+  }
+}
+
+export function nextCleanupSort(current: CleanupSort, key: CleanupSortKey): CleanupSort {
+  if (current.key !== key) return { key, direction: "ascending" };
+  return { key, direction: current.direction === "ascending" ? "descending" : "ascending" };
+}
+
 const DAY_SECONDS = 24 * 60 * 60;
 
 export function categorizeBranch(

@@ -201,4 +201,82 @@ describe("CleanupView", () => {
     expect(screen.queryByLabelText("Select worktree /wt/done")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Select branch ancient in repo")).not.toBeInTheDocument();
   });
+
+  it("sorts columns when headers are clicked", async () => {
+    const user = userEvent.setup();
+    mockIPC((cmd, payload) => {
+      if (cmd !== "analyze_branches") throw new Error(`unexpected command ${cmd}`);
+      const { path } = payload as { path: string };
+      if (path === "/ws/beta") {
+        return {
+          ...report,
+          branches: [
+            branch("squashed", {
+              merged: { evidence: "squashed", base: "origin/main" },
+              lastCommitUnix: now - 5 * DAY,
+            }),
+          ],
+          worktrees: [],
+          warnings: [],
+        } satisfies BranchReport;
+      }
+      return {
+        ...report,
+        branches: [
+          branch("abandoned", { upstreamGone: true, lastCommitUnix: now - 10 * DAY }),
+          branch("ancient", { lastCommitUnix: now - 400 * DAY }),
+        ],
+        worktrees: [],
+        warnings: [],
+      } satisfies BranchReport;
+    });
+
+    const rowItems = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("cell")[1].querySelector("code")?.textContent ?? "");
+
+    render(<CleanupView paths={["/ws/beta", "/ws/alpha"]} onChanged={vi.fn()} />);
+    await waitFor(() => expect(rowItems()).toEqual(["abandoned", "ancient", "squashed"]));
+    expect(screen.getByRole("columnheader", { name: /Item/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+
+    await user.click(screen.getByRole("button", { name: /Item/ }));
+    expect(rowItems()).toEqual(["squashed", "ancient", "abandoned"]);
+    expect(screen.getByRole("columnheader", { name: /Item/ })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
+
+    await user.click(screen.getByRole("button", { name: /Repository/ }));
+    expect(rowItems()).toEqual(["abandoned", "ancient", "squashed"]);
+    expect(screen.getByRole("columnheader", { name: /Repository/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+
+    await user.click(screen.getByRole("button", { name: /Why it’s here/ }));
+    expect(rowItems()).toEqual(["squashed", "abandoned", "ancient"]);
+    expect(screen.getByRole("columnheader", { name: /Why it’s here/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+
+    await user.click(screen.getByRole("button", { name: /Last commit/ }));
+    expect(rowItems()).toEqual(["ancient", "abandoned", "squashed"]);
+    expect(screen.getByRole("columnheader", { name: /Last commit/ })).toHaveAttribute(
+      "aria-sort",
+      "ascending",
+    );
+
+    await user.click(screen.getByRole("button", { name: /Last commit/ }));
+    expect(rowItems()).toEqual(["squashed", "abandoned", "ancient"]);
+    expect(screen.getByRole("columnheader", { name: /Last commit/ })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
+  });
 });

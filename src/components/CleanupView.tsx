@@ -4,10 +4,15 @@ import { api } from "../api";
 import {
   BRANCH_CATEGORIES,
   categorizeBranch,
+  compareCleanupItems,
   describeBranch,
   formatAge,
+  nextCleanupSort,
   worktreeState,
   type BranchCategory,
+  type CleanupSort,
+  type CleanupSortFields,
+  type CleanupSortKey,
 } from "../cleanup";
 import { basename, uniqueLabels } from "../format";
 import type { BranchInfo, BranchReport, ItemOutcome, WorktreeInfo } from "../types";
@@ -44,6 +49,7 @@ export function CleanupView({ paths, initialCategory, onChanged, onOpenBranch }:
   const [staleDays, setStaleDays] = useState(90);
   const [query, setQuery] = useState("");
   const [grouped, setGrouped] = useState(false);
+  const [sort, setSort] = useState<CleanupSort>({ key: "item", direction: "ascending" });
   const [type, setType] = useState(
     initialCategory === "worktrees" || initialCategory === "staleWorktrees"
       ? "worktree"
@@ -117,16 +123,28 @@ export function CleanupView({ paths, initialCategory, onChanged, onOpenBranch }:
       });
     }
   }
-  const search = query.trim().toLowerCase();
-  const visible = items.filter((item) => {
-    if (type && type !== item.kind) return false;
-    if (search && !`${item.repo}\n${nameOf(item)}`.toLowerCase().includes(search)) return false;
-    if (status === "staleOrDeleted")
-      return item.category === "stale" || item.category === "remoteDeleted";
-    return status
-      ? item.category === status
-      : item.category !== "active" && item.category !== "protected";
+  const sortFields = (item: Item): CleanupSortFields => ({
+    repo: item.repo,
+    repoLabel: labels.get(item.repo) ?? basename(item.repo),
+    name: item.kind === "worktree" ? basename(item.value.path) : item.value.name,
+    fullName: nameOf(item),
+    category: item.category,
+    statusLabel: statusLabel(item) ?? "",
+    reason: item.kind === "branch" ? describeBranch(item.value, item.category) : item.reason,
+    lastCommitUnix: item.value.lastCommitUnix,
   });
+  const search = query.trim().toLowerCase();
+  const visible = items
+    .filter((item) => {
+      if (type && type !== item.kind) return false;
+      if (search && !`${item.repo}\n${nameOf(item)}`.toLowerCase().includes(search)) return false;
+      if (status === "staleOrDeleted")
+        return item.category === "stale" || item.category === "remoteDeleted";
+      return status
+        ? item.category === status
+        : item.category !== "active" && item.category !== "protected";
+    })
+    .sort((a, b) => compareCleanupItems(sortFields(a), sortFields(b), sort));
   const selectable = visible.filter((item) => item.eligible);
   const targets = selectable.filter((item) => selected.has(idOf(item)));
   const loading = paths.filter((repo) => !reports[repo]).length;
@@ -204,6 +222,16 @@ export function CleanupView({ paths, initialCategory, onChanged, onOpenBranch }:
   ]
     .filter(Boolean)
     .join(" and ");
+  const sortHeader = (key: CleanupSortKey, label: string) => (
+    <th aria-sort={sort.key === key ? sort.direction : undefined}>
+      <button className="sort-button" onClick={() => setSort(nextCleanupSort(sort, key))}>
+        {label}
+        <span aria-hidden="true">
+          {sort.key === key ? (sort.direction === "ascending" ? " ▲" : " ▼") : ""}
+        </span>
+      </button>
+    </th>
+  );
   const rows = (shown: Item[]) =>
     shown.map((item) => {
       const id = idOf(item);
@@ -430,10 +458,10 @@ export function CleanupView({ paths, initialCategory, onChanged, onOpenBranch }:
                     onSetSelected={setSelection}
                   />
                 </th>
-                <th>Item</th>
-                <th>Repository</th>
-                <th>Why it’s here</th>
-                <th>Last commit</th>
+                {sortHeader("item", "Item")}
+                {sortHeader("repo", "Repository")}
+                {sortHeader("reason", "Why it’s here")}
+                {sortHeader("lastCommit", "Last commit")}
               </tr>
             </thead>
             <tbody>{rows(visible)}</tbody>
