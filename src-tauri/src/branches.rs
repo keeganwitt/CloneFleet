@@ -326,10 +326,10 @@ fn pick_containing_remote(
     if candidates.is_empty() {
         return None;
     }
-    if let Some(upstream) = upstream {
-        if candidates.contains(&upstream) {
-            return Some(upstream.to_string());
-        }
+    if let Some(upstream) = upstream
+        && candidates.contains(&upstream)
+    {
+        return Some(upstream.to_string());
     }
     candidates.sort_by_key(|name| {
         let remote = name.split('/').next().unwrap_or("");
