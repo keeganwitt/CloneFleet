@@ -555,6 +555,14 @@ input.days {
   align-items: start;
 }
 
+.split > p.muted:last-child {
+  margin: 0;
+  padding: 36px 20px;
+  text-align: center;
+  border-left: 1px solid var(--border);
+  min-height: 120px;
+}
+
 .file-button {
   border: none;
   padding: 0;
