@@ -500,27 +500,18 @@ function ChangesTab({
           onChangesLoaded={handleChangesLoaded}
         />
         {selected ? (
-          selected.kind === "conflicted" ? (
-            <ConflictEditor
-              key={`${selected.path}:${refreshKey}`}
-              path={path}
-              file={selected.path}
-              onResolved={() => {
-                setSelected(undefined);
-                setRefreshKey((k) => k + 1);
-                onChanged();
-              }}
-              onClose={() => setSelected(undefined)}
-            />
-          ) : (
-            <WorkingFileDiff
-              key={`${selected.path}:${refreshKey}`}
-              path={path}
-              change={selected}
-              summary={summary}
-              onClose={() => setSelected(undefined)}
-            />
-          )
+          <WorkingFileDiff
+            key={`${selected.path}:${refreshKey}`}
+            path={path}
+            change={selected}
+            summary={summary}
+            onResolved={() => {
+              setSelected(undefined);
+              setRefreshKey((k) => k + 1);
+              onChanged();
+            }}
+            onClose={() => setSelected(undefined)}
+          />
         ) : (
           <p className="muted">Select a file to see its changes.</p>
         )}
@@ -533,14 +524,17 @@ function WorkingFileDiff({
   path,
   change,
   summary,
+  onResolved,
   onClose,
 }: {
   path: string;
   change: FileChange;
   summary: RepoSummary | undefined;
+  onResolved: () => void;
   onClose: () => void;
 }) {
   const [sideBySide, setSideBySide] = useState(false);
+  const [resolving, setResolving] = useState(false);
   const diff = useLoad<FileDiff>(
     () => api.workingFileDiff(path, change.path, change.kind === "untracked"),
     [path, change.path, change.kind, summary],
@@ -553,6 +547,11 @@ function WorkingFileDiff({
         <code>{change.path}</code>
         <span className="muted">{changeCounts(diff.value)}</span>
         <span className="spacer" />
+        {change.kind === "conflicted" && (
+          <button className="primary-button" onClick={() => setResolving(true)}>
+            Resolve conflicts…
+          </button>
+        )}
         <button onClick={() => setSideBySide(true)}>Side-by-side</button>
         <button aria-label={`Close diff for ${change.path}`} onClick={onClose}>
           Close
@@ -561,6 +560,17 @@ function WorkingFileDiff({
       <DiffView patch={diff.value.patch} truncated={diff.value.truncated} />
       {sideBySide && (
         <SideBySideDiffModal files={[diff.value]} onClose={() => setSideBySide(false)} />
+      )}
+      {resolving && (
+        <ConflictEditor
+          path={path}
+          file={change.path}
+          onResolved={() => {
+            setResolving(false);
+            onResolved();
+          }}
+          onClose={() => setResolving(false)}
+        />
       )}
     </div>
   );
