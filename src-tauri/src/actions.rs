@@ -46,6 +46,8 @@ pub enum Action {
         allow_conflicts: bool,
     },
     AbortOperation,
+    ContinueOperation,
+    SkipOperation,
     Stash {
         #[serde(default)]
         message: Option<String>,
@@ -261,6 +263,8 @@ pub async fn run_action(mut git: Git, action: &Action) -> ActionResult {
             allow_conflicts,
         } => alone(merge_branch(&mut git, target, *allow_conflicts).await),
         Action::AbortOperation => alone(abort_operation(&mut git).await),
+        Action::ContinueOperation => alone(continue_operation(&mut git).await),
+        Action::SkipOperation => alone(skip_operation(&mut git).await),
         Action::Stash {
             message,
             include_untracked,
@@ -618,6 +622,58 @@ async fn abort_operation(git: &mut Git) -> Result<Outcome, GitError> {
         Outcome::succeeded(format!("Aborted {}", operation.describe()))
     } else {
         Outcome::failed(failure_message(&aborted))
+    })
+}
+
+async fn continue_operation(git: &mut Git) -> Result<Outcome, GitError> {
+    let status = repo_status(git).await?;
+    let Some(operation) = status.operation else {
+        return Ok(Outcome::succeeded("No operation in progress"));
+    };
+    if status.working_tree.conflicts > 0 {
+        return Ok(Outcome::failed(format!(
+            "Resolve and mark {} before continuing",
+            plural(status.working_tree.conflicts, "conflicted file")
+        )));
+    }
+    let args: &[&str] = match operation {
+        InProgressOperation::Rebase => &["-c", "core.editor=:", "rebase", "--continue"],
+        InProgressOperation::Merge => &["-c", "core.editor=:", "merge", "--continue"],
+        InProgressOperation::CherryPick => &["-c", "core.editor=:", "cherry-pick", "--continue"],
+        InProgressOperation::Revert => &["-c", "core.editor=:", "revert", "--continue"],
+        InProgressOperation::Bisect => {
+            return Ok(Outcome::failed("Use Abort to reset a bisect"));
+        }
+    };
+    let continued = git.run(args).await?;
+    Ok(if continued.success() {
+        Outcome::succeeded(format!("Continued {}", operation.describe()))
+    } else {
+        Outcome::failed(failure_message(&continued))
+    })
+}
+
+async fn skip_operation(git: &mut Git) -> Result<Outcome, GitError> {
+    let status = repo_status(git).await?;
+    let Some(operation) = status.operation else {
+        return Ok(Outcome::succeeded("No operation in progress"));
+    };
+    let args: &[&str] = match operation {
+        InProgressOperation::Rebase => &["rebase", "--skip"],
+        InProgressOperation::CherryPick => &["cherry-pick", "--skip"],
+        InProgressOperation::Revert => &["revert", "--skip"],
+        _ => {
+            return Ok(Outcome::failed(format!(
+                "Cannot skip {}",
+                operation.describe()
+            )));
+        }
+    };
+    let skipped = git.run(args).await?;
+    Ok(if skipped.success() {
+        Outcome::succeeded(format!("Skipped commit in {}", operation.describe()))
+    } else {
+        Outcome::failed(failure_message(&skipped))
     })
 }
 

@@ -15,8 +15,11 @@ import type {
   CleanupResult,
   CloneActivity,
   CloneReview,
+  ConflictFile,
   FileChange,
   FileDiff,
+  RebaseCommit,
+  RebasePlanEntry,
   RemoteCheck,
   RemoteInfo,
   RepoHealth,
@@ -102,6 +105,14 @@ export const api = {
     invoke<BranchDiff>("branch_diff", { path, branch, base: base ?? null }),
   workingFileDiff: (path: string, file: string, untracked: boolean) =>
     invoke<FileDiff>("working_file_diff", { path, file, untracked }),
+  readConflict: (path: string, file: string) =>
+    invoke<ConflictFile>("read_conflict", { path, file }),
+  resolveConflict: (path: string, file: string, content: string, markResolved: boolean) =>
+    invoke<ActionResult>("resolve_conflict", { path, file, content, markResolved }),
+  listRebaseCommits: (path: string, onto: string) =>
+    invoke<RebaseCommit[]>("list_rebase_commits", { path, onto }),
+  runInteractiveRebase: (path: string, onto: string, entries: RebasePlanEntry[]) =>
+    invoke<ActionResult>("run_interactive_rebase", { path, onto, entries }),
   saveTextFile: async (defaultName: string, contents: string): Promise<boolean> => {
     const path = await save({ defaultPath: defaultName });
     if (!path) return false;

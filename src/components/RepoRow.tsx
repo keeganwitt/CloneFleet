@@ -16,6 +16,8 @@ const RUNNING_LABELS: Record<Action["type"], string> = {
   rebaseOnto: "Rebasing…",
   mergeBranch: "Merging…",
   abortOperation: "Aborting…",
+  continueOperation: "Continuing…",
+  skipOperation: "Skipping…",
   stash: "Stashing…",
   commit: "Committing…",
   rebaseFork: "Rebasing…",

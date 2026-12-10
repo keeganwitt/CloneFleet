@@ -26,6 +26,8 @@ export type Action =
   | { type: "rebaseOnto"; target: string; allowConflicts?: boolean }
   | { type: "mergeBranch"; target: string; allowConflicts?: boolean }
   | { type: "abortOperation" }
+  | { type: "continueOperation" }
+  | { type: "skipOperation" }
   | { type: "stash"; message?: string | null; includeUntracked?: boolean }
   | { type: "commit"; message: string; includeUntracked?: boolean; stagedOnly?: boolean }
   | { type: "rebaseFork" }
@@ -226,6 +228,42 @@ export interface BranchDiff {
   commits: CommitInfo[];
   commitsTruncated: boolean;
   files: FileDiff[];
+}
+
+export type ConflictSegment =
+  | { kind: "context"; text: string }
+  | {
+      kind: "conflict";
+      id: number;
+      oursLabel: string;
+      theirsLabel: string;
+      ours: string;
+      base: string | null;
+      theirs: string;
+    };
+
+export interface ConflictFile {
+  path: string;
+  raw: string;
+  segments: ConflictSegment[];
+  conflictCount: number;
+}
+
+export interface RebaseCommit {
+  sha: string;
+  shortSha: string;
+  author: string;
+  dateUnix: number;
+  subject: string;
+  body: string;
+}
+
+export type RebaseAction = "pick" | "reword" | "squash" | "fixup" | "drop";
+
+export interface RebasePlanEntry {
+  action: RebaseAction;
+  sha: string;
+  message?: string | null;
 }
 
 export type Theme = "system" | "light" | "dark";

@@ -4,6 +4,7 @@ mod artifacts;
 mod branches;
 mod changes;
 mod cleanup;
+mod conflicts;
 pub mod demo;
 mod diff;
 mod discovery;
@@ -12,6 +13,7 @@ mod git;
 mod health;
 mod inactive;
 mod launch;
+mod rebase;
 mod remote_health;
 mod remotes;
 mod status;
@@ -34,10 +36,12 @@ use artifacts::{ArtifactReport, Removal, Tier};
 use branches::BranchReport;
 use changes::FileChange;
 use cleanup::CleanupResult;
+use conflicts::ConflictFile;
 use diff::{BranchDiff, FileDiff};
 use git::Git;
 use health::RepoHealth;
 use inactive::{CloneActivity, CloneReview};
+use rebase::{RebaseCommit, RebasePlanEntry};
 use remote_health::{RemoteCheck, RemoteInfo};
 use store::{BranchSettings, Config};
 use unpushed::{StashEntry, UnpushedReport};
@@ -670,6 +674,61 @@ async fn working_file_diff(
 }
 
 #[tauri::command]
+async fn read_conflict(
+    path: PathBuf,
+    file: String,
+    state: State<'_, AppState>,
+) -> Result<ConflictFile, String> {
+    state.ensure_known(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || conflicts::read_conflict(&path, &file))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn resolve_conflict(
+    path: PathBuf,
+    file: String,
+    content: String,
+    mark_resolved: bool,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    conflicts::resolve_conflict(git, &file, &content, mark_resolved)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_rebase_commits(
+    path: PathBuf,
+    onto: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<RebaseCommit>, String> {
+    let mut git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    rebase::list_rebase_commits(&mut git, &onto)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn run_interactive_rebase(
+    path: PathBuf,
+    onto: String,
+    entries: Vec<RebasePlanEntry>,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    rebase::run_interactive_rebase(git, &onto, &entries)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn clone_activity(
     path: PathBuf,
     state: State<'_, AppState>,
@@ -780,6 +839,10 @@ pub fn run() {
             check_remotes,
             branch_diff,
             working_file_diff,
+            read_conflict,
+            resolve_conflict,
+            list_rebase_commits,
+            run_interactive_rebase,
             clone_activity,
             trash_clone
         ])

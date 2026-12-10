@@ -20,7 +20,9 @@ import type {
 import { webUrl } from "../remoteUrls";
 import { useNow } from "../useNow";
 import { ChangesPanel } from "./ChangesPanel";
+import { ConflictEditor } from "./ConflictEditor";
 import { DiffView, FileDiffList, changeCounts } from "./DiffView";
+import { InteractiveRebasePanel } from "./InteractiveRebasePanel";
 
 export type DetailTab = "changes" | "stashes" | "branches" | "mainBranches";
 
@@ -119,6 +121,7 @@ export function RepoDetailPanel(props: Props) {
             branch={props.branch}
             onBranchChange={props.onBranchChange}
             onChanged={props.onSettingsSaved}
+            onOpenChanges={() => props.onTabChange("changes")}
           />
         )}
         {props.tab === "mainBranches" && (
@@ -153,21 +156,15 @@ function OperationBanner({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
-  const handleAbort = async () => {
-    const label = OPERATION_LABELS[operation];
-    if (
-      !(await api.confirmDestructive(
-        `Abort ${label} in this repository?\n\nAny in-progress resolution will be discarded.`,
-        `Abort ${operation}`,
-      ))
-    ) {
-      return;
-    }
+  const runOp = async (
+    label: string,
+    action: { type: "abortOperation" } | { type: "continueOperation" } | { type: "skipOperation" },
+  ) => {
     setBusy(true);
     setError(undefined);
     try {
-      const result = await api.runAction(path, { type: "abortOperation" });
-      recordAction(path, "Abort operation", result.outcome, result.commands);
+      const result = await api.runAction(path, action);
+      recordAction(path, label, result.outcome, result.commands);
       if (result.outcome.status === "failed") {
         setError(result.outcome.message);
       }
@@ -179,11 +176,44 @@ function OperationBanner({
     }
   };
 
+  const handleAbort = async () => {
+    const label = OPERATION_LABELS[operation];
+    if (
+      !(await api.confirmDestructive(
+        `Abort ${label} in this repository?\n\nAny in-progress resolution will be discarded.`,
+        `Abort ${operation}`,
+      ))
+    ) {
+      return;
+    }
+    await runOp("Abort operation", { type: "abortOperation" });
+  };
+
+  const canContinue = operation !== "bisect";
+  const canSkip = operation === "rebase" || operation === "cherryPick" || operation === "revert";
+
   return (
     <div className="toolbar operation-banner" role="alert">
       <span className="outcome-skipped">
         Repository is in the middle of {OPERATION_LABELS[operation]}.
       </span>
+      {canContinue && (
+        <button
+          className="primary-button"
+          disabled={busy}
+          onClick={() => void runOp("Continue operation", { type: "continueOperation" })}
+        >
+          Continue {operation}
+        </button>
+      )}
+      {canSkip && (
+        <button
+          disabled={busy}
+          onClick={() => void runOp("Skip commit", { type: "skipOperation" })}
+        >
+          Skip
+        </button>
+      )}
       <button disabled={busy} onClick={() => void handleAbort()}>
         Abort {operation}
       </button>
@@ -452,13 +482,27 @@ function ChangesTab({
           onChangesLoaded={handleChangesLoaded}
         />
         {selected ? (
-          <WorkingFileDiff
-            key={`${selected.path}:${refreshKey}`}
-            path={path}
-            change={selected}
-            summary={summary}
-            onClose={() => setSelected(undefined)}
-          />
+          selected.kind === "conflicted" ? (
+            <ConflictEditor
+              key={`${selected.path}:${refreshKey}`}
+              path={path}
+              file={selected.path}
+              onResolved={() => {
+                setSelected(undefined);
+                setRefreshKey((k) => k + 1);
+                onChanged();
+              }}
+              onClose={() => setSelected(undefined)}
+            />
+          ) : (
+            <WorkingFileDiff
+              key={`${selected.path}:${refreshKey}`}
+              path={path}
+              change={selected}
+              summary={summary}
+              onClose={() => setSelected(undefined)}
+            />
+          )
         ) : (
           <p className="muted">Select a file to see its changes.</p>
         )}
@@ -736,14 +780,23 @@ interface BranchesTabProps {
   branch: string | undefined;
   onBranchChange: (branch: string | undefined) => void;
   onChanged: () => void;
+  onOpenChanges: () => void;
 }
 
-function BranchesTab({ path, summary, branch, onBranchChange, onChanged }: BranchesTabProps) {
+function BranchesTab({
+  path,
+  summary,
+  branch,
+  onBranchChange,
+  onChanged,
+  onOpenChanges,
+}: BranchesTabProps) {
   const now = useNow();
   const [refreshKey, setRefreshKey] = useState(0);
   const [newBranch, setNewBranch] = useState("");
   const [targetRef, setTargetRef] = useState("");
   const [compareBase, setCompareBase] = useState<string>("");
+  const [interactiveOnto, setInteractiveOnto] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Outcome>();
 
@@ -887,9 +940,31 @@ function BranchesTab({ path, summary, branch, onBranchChange, onChanged }: Branc
             >
               Merge
             </button>
+            <button
+              disabled={busy || !activeTarget || activeTarget === summary.branch}
+              onClick={() => setInteractiveOnto(activeTarget)}
+            >
+              Interactive rebase…
+            </button>
           </div>
         )}
       </div>
+      {interactiveOnto && (
+        <InteractiveRebasePanel
+          path={path}
+          onto={interactiveOnto}
+          onCancel={() => setInteractiveOnto(undefined)}
+          onComplete={(outcome) => {
+            setInteractiveOnto(undefined);
+            setFeedback(outcome);
+            setRefreshKey((k) => k + 1);
+            onChanged();
+            if (outcome.status === "failed" && outcome.message.includes("conflicts")) {
+              onOpenChanges();
+            }
+          }}
+        />
+      )}
       {feedback && (
         <p className={`outcome-${feedback.status}`} role="status">
           {feedback.message}

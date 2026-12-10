@@ -8,6 +8,8 @@ export const ACTION_LABELS: Record<Action["type"], string> = {
   rebaseOnto: "Rebase onto branch",
   mergeBranch: "Merge branch",
   abortOperation: "Abort operation",
+  continueOperation: "Continue operation",
+  skipOperation: "Skip commit",
   stash: "Stash",
   commit: "Commit",
   rebaseFork: "Rebase fork",
