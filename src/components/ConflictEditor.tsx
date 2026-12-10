@@ -129,6 +129,79 @@ function HighlightedCode({
   );
 }
 
+function combineResultSpans(
+  text: string,
+  ours: string,
+  theirs: string,
+  whitespace: WhitespaceMode,
+): DiffSpan[] {
+  const vsOurs = diffWords(text, ours, whitespace);
+  const vsTheirs = diffWords(text, theirs, whitespace);
+  const theirsChanged = new Set<number>();
+  let pos = 0;
+  for (const s of vsTheirs) {
+    if (s.changed) {
+      for (let i = pos; i < pos + s.text.length; i++) theirsChanged.add(i);
+    }
+    pos += s.text.length;
+  }
+  const combined: DiffSpan[] = [];
+  let offset = 0;
+  for (const span of vsOurs) {
+    const start = offset;
+    offset += span.text.length;
+    let differsTheirs = false;
+    for (let i = start; i < offset; i++) {
+      if (theirsChanged.has(i)) {
+        differsTheirs = true;
+        break;
+      }
+    }
+    combined.push({ text: span.text, changed: span.changed || differsTheirs });
+  }
+  return combined;
+}
+
+function ResultBackdrop({
+  text,
+  ours,
+  theirs,
+  resolved,
+  highlight,
+  whitespace,
+}: {
+  text: string;
+  ours: string;
+  theirs: string;
+  resolved: boolean;
+  highlight: HighlightMode;
+  whitespace: WhitespaceMode;
+}) {
+  if (resolved || highlight === "lines") {
+    return (
+      <pre className="jb-code jb-result-backdrop" aria-hidden="true">
+        {text}
+        {"\n"}
+      </pre>
+    );
+  }
+  const spans = combineResultSpans(text, ours, theirs, whitespace);
+  return (
+    <pre className="jb-code jb-result-backdrop" aria-hidden="true">
+      {spans.map((span, idx) =>
+        span.changed ? (
+          <mark key={idx} className="jb-word-diff">
+            {span.text}
+          </mark>
+        ) : (
+          <span key={idx}>{span.text}</span>
+        ),
+      )}
+      {"\n"}
+    </pre>
+  );
+}
+
 interface Props {
   path: string;
   file: string;
@@ -531,24 +604,34 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
                       </>
                     )}
                   </div>
-                  <textarea
-                    className="jb-result-input"
-                    aria-label={`Result for conflict ${segment.id + 1}`}
-                    value={st.text}
-                    disabled={busy}
-                    rows={Math.min(18, lineCount)}
-                    onChange={(event) =>
-                      setStates((prev) => ({
-                        ...prev,
-                        [segment.id]: {
-                          resolved: true,
-                          leftDone: true,
-                          rightDone: true,
-                          text: event.target.value,
-                        },
-                      }))
-                    }
-                  />
+                  <div className="jb-result-wrap">
+                    <ResultBackdrop
+                      text={st.text}
+                      ours={segment.ours}
+                      theirs={segment.theirs}
+                      resolved={st.resolved}
+                      highlight={highlight}
+                      whitespace={whitespace}
+                    />
+                    <textarea
+                      className="jb-result-input"
+                      aria-label={`Result for conflict ${segment.id + 1}`}
+                      value={st.text}
+                      disabled={busy}
+                      rows={Math.min(18, lineCount)}
+                      onChange={(event) =>
+                        setStates((prev) => ({
+                          ...prev,
+                          [segment.id]: {
+                            resolved: true,
+                            leftDone: true,
+                            rightDone: true,
+                            text: event.target.value,
+                          },
+                        }))
+                      }
+                    />
+                  </div>
                   <div className="jb-gutter">
                     {!st.rightDone && (
                       <>

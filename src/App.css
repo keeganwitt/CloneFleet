@@ -7,7 +7,8 @@
     sans-serif;
   font-size: 14px;
   --background: #ffffff;
-  color: #1f2328;
+  --foreground: #1f2328;
+  color: var(--foreground);
   background: var(--background);
   --muted: #656d76;
   --border: #d0d7de;
@@ -19,7 +20,8 @@
 
 :root[data-theme="dark"] {
   --background: #0d1117;
-  color: #e6edf3;
+  --foreground: #e6edf3;
+  color: var(--foreground);
   background: var(--background);
   --muted: #8d96a0;
   --border: #30363d;
@@ -32,7 +34,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --background: #0d1117;
-    color: #e6edf3;
+    --foreground: #e6edf3;
+    color: var(--foreground);
     background: var(--background);
     --muted: #8d96a0;
     --border: #30363d;
@@ -1837,19 +1840,40 @@ select {
 .jb-gutter-btn:hover {
   background: var(--selected);
 }
+.jb-result-wrap {
+  position: relative;
+  min-width: 0;
+}
+.jb-result-backdrop {
+  margin: 0;
+  padding: 4px 10px;
+  min-height: 100%;
+  pointer-events: none;
+  box-sizing: border-box;
+}
 .jb-result-input {
+  position: absolute;
+  inset: 0;
   width: 100%;
+  height: 100%;
   margin: 0;
   padding: 4px 10px;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: transparent;
+  caret-color: var(--foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;
-  resize: vertical;
+  white-space: pre-wrap;
+  word-break: break-word;
+  resize: none;
+  overflow: hidden;
   box-sizing: border-box;
   outline: none;
+}
+.jb-result-input::selection {
+  background: var(--selected);
 }
 .jb-result-input:focus {
   box-shadow: inset 0 0 0 1px var(--border);
