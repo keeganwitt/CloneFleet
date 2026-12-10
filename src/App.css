@@ -1630,8 +1630,8 @@ select {
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--background);
+  color: inherit;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
   overflow: hidden;
 }
@@ -1683,7 +1683,7 @@ select {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--bg);
+  background: var(--background);
   padding: 2px 0;
 }
 .conflict-3way-header,
