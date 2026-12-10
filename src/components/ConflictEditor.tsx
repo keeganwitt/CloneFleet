@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { recordAction } from "../activityLog";
 import { api } from "../api";
 import type { ConflictFile, ConflictSegment, Outcome } from "../types";
@@ -59,6 +59,7 @@ function resolutionLabel(res: HunkResolution | undefined): string {
 }
 
 export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const [loaded, setLoaded] = useState<
     | { status: "loading" }
     | { status: "error"; error: string }
@@ -69,6 +70,14 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
   const [fullText, setFullText] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Outcome>();
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,16 +95,52 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
     };
   }, [path, file]);
 
-  if (loaded.status === "loading") return <p className="muted">Loading conflicted file…</p>;
-  if (loaded.status === "error") return <p className="error">{loaded.error}</p>;
+  const wrapDialog = (content: ReactNode) => (
+    <dialog
+      ref={dialogRef}
+      className="conflict-dialog"
+      aria-label={`Conflict editor for ${file}`}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      {content}
+    </dialog>
+  );
+
+  if (loaded.status === "loading") {
+    return wrapDialog(
+      <div className="conflict-editor">
+        <div className="toolbar conflict-header">
+          <code>{file}</code>
+          <span className="spacer" />
+          <button onClick={onClose}>Close</button>
+        </div>
+        <p className="muted">Loading conflicted file…</p>
+      </div>,
+    );
+  }
+  if (loaded.status === "error") {
+    return wrapDialog(
+      <div className="conflict-editor">
+        <div className="toolbar conflict-header">
+          <code>{file}</code>
+          <span className="spacer" />
+          <button onClick={onClose}>Close</button>
+        </div>
+        <p className="error">{loaded.error}</p>
+      </div>,
+    );
+  }
 
   const { segments, conflictCount } = loaded.data;
   const conflicts = segments.filter(
     (s): s is Extract<ConflictSegment, { kind: "conflict" }> => s.kind === "conflict",
   );
   const firstConflict = conflicts[0];
-  const oursHeader = firstConflict?.oursLabel || "Yours (HEAD)";
-  const theirsHeader = firstConflict?.theirsLabel || "Theirs";
+  const oursLabel = firstConflict?.oursLabel || "";
+  const theirsLabel = firstConflict?.theirsLabel || "";
 
   const unresolvedCount = conflicts.filter(
     (c) => !resolutions[c.id] || resolutions[c.id].state === "unresolved",
@@ -161,9 +206,9 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
     }
   };
 
-  return (
-    <div className="conflict-editor" aria-label={`Conflict editor for ${file}`}>
-      <div className="toolbar diff-header">
+  return wrapDialog(
+    <div className="conflict-editor">
+      <div className="toolbar conflict-header">
         <code>{file}</code>
         <span
           className={unresolvedCount === 0 ? "outcome-succeeded" : "outcome-skipped"}
@@ -176,31 +221,33 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
               : `${unresolvedCount} of ${conflictCount} conflict${conflictCount === 1 ? "" : "s"} remaining`}
         </span>
         <span className="spacer" />
-        {conflictCount > 0 && (
-          <>
-            <button disabled={busy} onClick={() => acceptAll("ours")}>
-              Accept all Yours &raquo;
-            </button>
-            <button disabled={busy} onClick={() => acceptAll("theirs")}>
-              &laquo; Accept all Theirs
-            </button>
-            <button disabled={busy} onClick={resetAll}>
-              Reset
-            </button>
-          </>
-        )}
-        <button disabled={busy} onClick={toggleFullMode}>
-          {fullMode ? "3-way hunks" : "Full file"}
-        </button>
-        <button disabled={busy} onClick={() => void handleSave(false)}>
-          Save
-        </button>
-        <button className="primary-button" disabled={busy} onClick={() => void handleSave(true)}>
-          Apply &amp; mark resolved
-        </button>
-        <button aria-label={`Close conflict editor for ${file}`} onClick={onClose}>
-          Close
-        </button>
+        <div className="conflict-toolbar-actions">
+          {conflictCount > 0 && (
+            <>
+              <button disabled={busy} onClick={() => acceptAll("ours")}>
+                Accept all Yours &raquo;
+              </button>
+              <button disabled={busy} onClick={() => acceptAll("theirs")}>
+                &laquo; Accept all Theirs
+              </button>
+              <button disabled={busy} onClick={resetAll}>
+                Reset
+              </button>
+            </>
+          )}
+          <button disabled={busy} onClick={toggleFullMode}>
+            {fullMode ? "3-way hunks" : "Full file"}
+          </button>
+          <button disabled={busy} onClick={() => void handleSave(false)}>
+            Save
+          </button>
+          <button className="primary-button" disabled={busy} onClick={() => void handleSave(true)}>
+            Apply &amp; mark resolved
+          </button>
+          <button aria-label={`Close conflict editor for ${file}`} onClick={onClose}>
+            Close
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -209,142 +256,157 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
         </p>
       )}
 
-      {fullMode || conflictCount === 0 ? (
-        <textarea
-          className="conflict-full-editor"
-          aria-label="Merged file content"
-          value={currentContent}
-          disabled={busy}
-          rows={20}
-          onChange={(event) => {
-            setFullMode(true);
-            setFullText(event.target.value);
-          }}
-        />
-      ) : (
-        <div className="conflict-3way">
-          <div className="conflict-3way-header">
-            <div className="conflict-col-title conflict-ours-title">
-              Yours (<code>{oursHeader}</code>)
+      <div className="conflict-body">
+        {fullMode || conflictCount === 0 ? (
+          <textarea
+            className="conflict-full-editor"
+            aria-label="Merged file content"
+            value={currentContent}
+            disabled={busy}
+            onChange={(event) => {
+              setFullMode(true);
+              setFullText(event.target.value);
+            }}
+          />
+        ) : (
+          <div className="conflict-3way">
+            <div className="conflict-3way-header">
+              <div className="conflict-col-title conflict-ours-title">
+                Yours
+                {oursLabel ? (
+                  <>
+                    {" "}
+                    (<code>{oursLabel}</code>)
+                  </>
+                ) : null}
+              </div>
+              <div className="conflict-col-title conflict-result-title">Result (editable)</div>
+              <div className="conflict-col-title conflict-theirs-title">
+                Theirs
+                {theirsLabel ? (
+                  <>
+                    {" "}
+                    (<code>{theirsLabel}</code>)
+                  </>
+                ) : null}
+              </div>
             </div>
-            <div className="conflict-col-title conflict-result-title">Result (editable)</div>
-            <div className="conflict-col-title conflict-theirs-title">
-              Theirs (<code>{theirsHeader}</code>)
-            </div>
-          </div>
 
-          {segments.map((segment, index) => {
-            if (segment.kind === "context") {
+            {segments.map((segment, index) => {
+              if (segment.kind === "context") {
+                return (
+                  <pre key={`ctx-${index}`} className="conflict-context">
+                    {segment.text}
+                  </pre>
+                );
+              }
+              const res = resolutions[segment.id];
+              const isResolved = res && res.state !== "unresolved";
+              const resultText = isResolved ? res.text : "";
               return (
-                <pre key={`ctx-${index}`} className="conflict-context">
-                  {segment.text}
-                </pre>
-              );
-            }
-            const res = resolutions[segment.id];
-            const isResolved = res && res.state !== "unresolved";
-            const resultText = isResolved ? res.text : "";
-            return (
-              <div
-                key={`hunk-${segment.id}`}
-                className={`conflict-hunk ${isResolved ? "conflict-hunk-resolved" : "conflict-hunk-unresolved"}`}
-                aria-label={`Conflict ${segment.id + 1}`}
-              >
-                <div className="conflict-pane conflict-ours">
-                  <div className="conflict-pane-bar">
-                    <span className="muted">Yours</span>
-                    <button
-                      disabled={busy}
-                      aria-label={`Accept Yours for conflict ${segment.id + 1}`}
-                      onClick={() => setHunk(segment.id, { state: "ours", text: segment.ours })}
-                    >
-                      Accept &raquo;
-                    </button>
+                <div
+                  key={`hunk-${segment.id}`}
+                  className={`conflict-hunk ${isResolved ? "conflict-hunk-resolved" : "conflict-hunk-unresolved"}`}
+                  aria-label={`Conflict ${segment.id + 1}`}
+                >
+                  <div className="conflict-pane conflict-ours">
+                    <div className="conflict-pane-bar">
+                      <span className="muted">Yours</span>
+                      <button
+                        disabled={busy}
+                        aria-label={`Accept Yours for conflict ${segment.id + 1}`}
+                        onClick={() => setHunk(segment.id, { state: "ours", text: segment.ours })}
+                      >
+                        Accept &raquo;
+                      </button>
+                    </div>
+                    <pre>{segment.ours || "(empty)"}</pre>
                   </div>
-                  <pre>{segment.ours || "(empty)"}</pre>
-                </div>
 
-                <div className="conflict-pane conflict-result">
-                  <div className="conflict-pane-bar">
-                    <span className={isResolved ? "outcome-succeeded" : "outcome-skipped"}>
-                      #{segment.id + 1}: {resolutionLabel(res)}
-                    </span>
-                    <span className="change-actions">
-                      <button
-                        disabled={busy}
-                        aria-label={`Accept Both (Yours then Theirs) for conflict ${segment.id + 1}`}
-                        onClick={() =>
-                          setHunk(segment.id, {
-                            state: "bothLR",
-                            text: segment.ours + segment.theirs,
-                          })
-                        }
-                      >
-                        Both (L+R)
-                      </button>
-                      <button
-                        disabled={busy}
-                        aria-label={`Accept Both (Theirs then Yours) for conflict ${segment.id + 1}`}
-                        onClick={() =>
-                          setHunk(segment.id, {
-                            state: "bothRL",
-                            text: segment.theirs + segment.ours,
-                          })
-                        }
-                      >
-                        Both (R+L)
-                      </button>
-                      {isResolved && (
+                  <div className="conflict-pane conflict-result">
+                    <div className="conflict-pane-bar">
+                      <span className={isResolved ? "outcome-succeeded" : "outcome-skipped"}>
+                        #{segment.id + 1}: {resolutionLabel(res)}
+                      </span>
+                      <span className="change-actions">
                         <button
                           disabled={busy}
-                          aria-label={`Reset conflict ${segment.id + 1}`}
-                          onClick={() => setHunk(segment.id, { state: "unresolved" })}
+                          aria-label={`Accept Both (Yours then Theirs) for conflict ${segment.id + 1}`}
+                          onClick={() =>
+                            setHunk(segment.id, {
+                              state: "bothLR",
+                              text: segment.ours + segment.theirs,
+                            })
+                          }
                         >
-                          Undo
+                          Both (L+R)
                         </button>
-                      )}
-                    </span>
-                  </div>
-                  <textarea
-                    aria-label={`Resolved text for conflict ${segment.id + 1}`}
-                    placeholder="Choose Yours, Theirs, Both, or type a custom resolution…"
-                    value={resultText}
-                    disabled={busy}
-                    rows={Math.max(
-                      3,
-                      Math.min(
-                        14,
-                        Math.max(
-                          segment.ours.split("\n").length,
-                          segment.theirs.split("\n").length,
-                          resultText.split("\n").length,
-                        ),
-                      ),
-                    )}
-                    onChange={(event) =>
-                      setHunk(segment.id, { state: "custom", text: event.target.value })
-                    }
-                  />
-                </div>
-
-                <div className="conflict-pane conflict-theirs">
-                  <div className="conflict-pane-bar">
-                    <button
+                        <button
+                          disabled={busy}
+                          aria-label={`Accept Both (Theirs then Yours) for conflict ${segment.id + 1}`}
+                          onClick={() =>
+                            setHunk(segment.id, {
+                              state: "bothRL",
+                              text: segment.theirs + segment.ours,
+                            })
+                          }
+                        >
+                          Both (R+L)
+                        </button>
+                        {isResolved && (
+                          <button
+                            disabled={busy}
+                            aria-label={`Reset conflict ${segment.id + 1}`}
+                            onClick={() => setHunk(segment.id, { state: "unresolved" })}
+                          >
+                            Undo
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                    <textarea
+                      aria-label={`Resolved text for conflict ${segment.id + 1}`}
+                      placeholder="Choose Yours, Theirs, Both, or type a custom resolution…"
+                      value={resultText}
                       disabled={busy}
-                      aria-label={`Accept Theirs for conflict ${segment.id + 1}`}
-                      onClick={() => setHunk(segment.id, { state: "theirs", text: segment.theirs })}
-                    >
-                      &laquo; Accept
-                    </button>
-                    <span className="muted">Theirs</span>
+                      rows={Math.max(
+                        3,
+                        Math.min(
+                          14,
+                          Math.max(
+                            segment.ours.split("\n").length,
+                            segment.theirs.split("\n").length,
+                            resultText.split("\n").length,
+                          ),
+                        ),
+                      )}
+                      onChange={(event) =>
+                        setHunk(segment.id, { state: "custom", text: event.target.value })
+                      }
+                    />
                   </div>
-                  <pre>{segment.theirs || "(empty)"}</pre>
+
+                  <div className="conflict-pane conflict-theirs">
+                    <div className="conflict-pane-bar">
+                      <button
+                        disabled={busy}
+                        aria-label={`Accept Theirs for conflict ${segment.id + 1}`}
+                        onClick={() =>
+                          setHunk(segment.id, { state: "theirs", text: segment.theirs })
+                        }
+                      >
+                        &laquo; Accept
+                      </button>
+                      <span className="muted">Theirs</span>
+                    </div>
+                    <pre>{segment.theirs || "(empty)"}</pre>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>,
   );
 }
