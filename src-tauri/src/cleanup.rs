@@ -663,4 +663,48 @@ mod tests {
         );
         assert!(Path::new(&path).exists());
     }
+
+    #[tokio::test]
+    async fn removes_worktrees_containing_long_paths() {
+        let fixture = Fixture::new();
+        fixture.git(&fixture.work, &["config", "core.longpaths", "false"]);
+        fixture.commit(&fixture.seed, ".gitignore", "build/\n", "ignore build");
+        fixture.git(&fixture.seed, &["push", "--quiet", "origin", "main"]);
+        fixture.git(&fixture.work, &["pull", "--quiet"]);
+        feature_branch(&fixture, "long-paths", "done.txt");
+        upstream_change(
+            &fixture,
+            &[&[
+                "merge",
+                "--quiet",
+                "--no-ff",
+                "-m",
+                "m",
+                "origin/long-paths",
+            ]],
+        );
+        let path = add_worktree(&fixture, "long-paths");
+
+        let mut deep = fs::canonicalize(&path).unwrap().join("build");
+        for i in 0..6 {
+            deep = deep.join(format!("segment-{i}-{}", "a".repeat(45)));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("artifact.txt"), "x").unwrap();
+
+        let listed = listed_path(&report(&fixture).await, "wt-long-paths");
+        let result = remove_worktrees(Git::new(&fixture.work), &[listed], true, false)
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                &result.items[0].outcome,
+                Outcome::Succeeded { message } if message.starts_with("Removed worktree; Deleted long-paths")
+            ),
+            "{:?}",
+            result.items[0].outcome
+        );
+        assert!(!path.exists());
+        assert!(!branch_exists(&fixture, "long-paths"));
+    }
 }

@@ -132,9 +132,15 @@ impl Git {
 
     pub async fn run(&mut self, args: &[&str]) -> Result<CommandRecord, GitError> {
         let mut command = Command::new(&self.program);
+        command.arg("-C").arg(&self.repo);
+        #[cfg(windows)]
+        {
+            // Git for Windows defaults core.longpaths to false even when Windows long paths are enabled.
+            command.args(["-c", "core.longpaths=true"]);
+            // CREATE_NO_WINDOW: otherwise every git invocation flashes a console window.
+            command.creation_flags(0x0800_0000);
+        }
         command
-            .arg("-C")
-            .arg(&self.repo)
             .args(args)
             // With no terminal attached, a credential or passphrase prompt would hang forever.
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -146,11 +152,6 @@ impl Git {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        #[cfg(windows)]
-        {
-            // CREATE_NO_WINDOW: otherwise every git invocation flashes a console window.
-            command.creation_flags(0x0800_0000);
-        }
 
         let timeout = timeout_for(args);
         let output = tokio::time::timeout(timeout, command.output())
