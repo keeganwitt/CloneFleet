@@ -309,6 +309,72 @@ describe("UnpushedView", () => {
     expect(await screen.findByText("Popped stash")).toBeInTheDocument();
   });
 
+  it("selects and deselects all stashes in a repo in one click", async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend();
+    renderView();
+
+    const selectAll = (await screen.findByLabelText(
+      "Select all stashes in busy",
+    )) as HTMLInputElement;
+    const recent = screen.getByLabelText("Select stash On main: recent in busy");
+    const old = screen.getByLabelText("Select stash WIP on main: old in busy");
+
+    expect(selectAll).not.toBeChecked();
+    expect(selectAll.indeterminate).toBe(false);
+
+    await user.click(recent);
+    expect(selectAll).not.toBeChecked();
+    expect(selectAll.indeterminate).toBe(true);
+
+    await user.click(selectAll);
+    expect(selectAll).toBeChecked();
+    expect(selectAll.indeterminate).toBe(false);
+    expect(recent).toBeChecked();
+    expect(old).toBeChecked();
+
+    await user.click(selectAll);
+    expect(selectAll).not.toBeChecked();
+    expect(recent).not.toBeChecked();
+    expect(old).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Drop 0 stashes" })).toBeDisabled();
+
+    await user.click(selectAll);
+    await user.click(screen.getByRole("button", { name: "Drop 2 stashes" }));
+    expect(await screen.findByText("Dropped s0")).toBeInTheDocument();
+    expect(calls.filter((c) => c.cmd === "drop_stashes").map((c) => c.args)).toEqual([
+      { path: "/busy", stashes: ["s0", "s1"] },
+    ]);
+  });
+
+  it("scopes select all stashes to one repo and visible filtered stashes", async () => {
+    const user = userEvent.setup();
+    const other: UnpushedReport = {
+      ...empty,
+      stashes: [{ index: 0, sha: "o0", createdUnix: now - 3600, message: "On main: other" }],
+    };
+    mockIPC((cmd, payload) => {
+      const args = (payload ?? {}) as Record<string, unknown>;
+      if (cmd === "analyze_unpushed") {
+        return args.path === "/busy" ? busy : other;
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    render(<UnpushedView paths={["/busy", "/other"]} onChanged={() => {}} />);
+
+    const selectAllBusy = await screen.findByLabelText("Select all stashes in busy");
+    const otherStash = screen.getByLabelText("Select stash On main: other in other");
+
+    await user.click(selectAllBusy);
+    expect(screen.getByRole("button", { name: "Drop 2 stashes" })).toBeEnabled();
+    expect(otherStash).not.toBeChecked();
+
+    await user.click(selectAllBusy);
+    await user.click(screen.getByLabelText("Only older than"));
+    await user.click(screen.getByLabelText("Select all stashes in busy"));
+    expect(screen.getByRole("button", { name: "Drop 1 stash" })).toBeEnabled();
+  });
+
   it("opens the branch diff viewer and uncommitted changes panel when clicked", async () => {
     const user = userEvent.setup();
     mockBackend();
