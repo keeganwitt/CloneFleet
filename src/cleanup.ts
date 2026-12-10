@@ -106,10 +106,22 @@ export function describeBranch(branch: BranchInfo, category: BranchCategory): st
     case "merged":
       return `${capitalize(EVIDENCE_LABELS[branch.merged!.evidence])} ${branch.merged!.base}`;
     case "remoteDeleted":
-      return `${branch.upstream} was deleted; ${commits(branch.uniqueCommits)} not on default branch`;
+      if (branch.containedInRemote) {
+        return `${branch.upstream} was deleted; all commits are on ${branch.containedInRemote}`;
+      }
+      if (branch.uniqueCommits === 0) {
+        return `${branch.upstream} was deleted; all commits are on another remote branch`;
+      }
+      return `${branch.upstream} was deleted; ${commits(branch.uniqueCommits)} not on any remote branch`;
     case "stale":
     case "active":
-      return `${commits(branch.uniqueCommits)} not on default branch`;
+      if (branch.containedInRemote) {
+        return `All commits are on ${branch.containedInRemote}`;
+      }
+      if (branch.uniqueCommits === 0) {
+        return "All commits are on a remote branch";
+      }
+      return `${commits(branch.uniqueCommits)} not on any remote branch`;
   }
 }
 

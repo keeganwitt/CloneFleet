@@ -33,6 +33,7 @@ const branch = (name: string, overrides: Partial<BranchInfo> = {}): BranchInfo =
   author: "Ann",
   subject: `Work on ${name}`,
   uniqueCommits: 1,
+  containedInRemote: null,
   merged: null,
   protection: null,
   worktree: null,

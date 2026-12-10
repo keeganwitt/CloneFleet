@@ -285,7 +285,11 @@ mod tests {
         );
         assert_eq!(evidence(&report, "squashed"), Some(MergeEvidence::Squashed));
         assert_eq!(evidence(&report, "open"), None);
-        assert_eq!(branch(&report, "open").unique_commits, Some(1));
+        assert_eq!(branch(&report, "open").unique_commits, Some(0));
+        assert_eq!(
+            branch(&report, "open").contained_in_remote.as_deref(),
+            Some("origin/open")
+        );
         assert_eq!(
             branch(&report, "main").protection,
             Some(Protection::Default)
@@ -306,6 +310,72 @@ mod tests {
         let abandoned = branch(&report, "abandoned");
         assert!(abandoned.upstream_gone);
         assert_eq!(abandoned.merged, None);
+        assert_eq!(abandoned.unique_commits, Some(1));
+        assert_eq!(abandoned.contained_in_remote, None);
+    }
+
+    #[tokio::test]
+    async fn counts_only_commits_not_on_any_remote_branch_for_feature_targeted_branches() {
+        let fixture = Fixture::new();
+        feature_branch_with(&fixture, "release-2x", &["r1.txt", "r2.txt", "r3.txt"]);
+
+        fixture.git(
+            &fixture.work,
+            &["switch", "--quiet", "-c", "sub-unmerged", "release-2x"],
+        );
+        fixture.commit(&fixture.work, "sub.txt", "sub\n", "sub commit");
+        fixture.git(
+            &fixture.work,
+            &["push", "--quiet", "-u", "origin", "sub-unmerged"],
+        );
+        fixture.git(
+            &fixture.seed,
+            &["push", "--quiet", "origin", "--delete", "sub-unmerged"],
+        );
+
+        fixture.git(
+            &fixture.work,
+            &["switch", "--quiet", "-c", "sub-merged", "release-2x"],
+        );
+        fixture.commit(&fixture.work, "sub2.txt", "sub2\n", "sub2 commit");
+        fixture.git(
+            &fixture.work,
+            &["push", "--quiet", "-u", "origin", "sub-merged"],
+        );
+        fixture.git(&fixture.work, &["switch", "--quiet", "release-2x"]);
+        fixture.git(
+            &fixture.work,
+            &[
+                "merge",
+                "--quiet",
+                "--no-ff",
+                "-m",
+                "merge sub-merged into release-2x",
+                "sub-merged",
+            ],
+        );
+        fixture.git(&fixture.work, &["push", "--quiet", "origin", "release-2x"]);
+        fixture.git(
+            &fixture.seed,
+            &["push", "--quiet", "origin", "--delete", "sub-merged"],
+        );
+        fixture.git(&fixture.work, &["switch", "--quiet", "main"]);
+
+        let report = report(&fixture).await;
+        let unmerged = branch(&report, "sub-unmerged");
+        assert!(unmerged.upstream_gone);
+        assert_eq!(unmerged.merged, None);
+        assert_eq!(unmerged.unique_commits, Some(1));
+        assert_eq!(unmerged.contained_in_remote, None);
+
+        let merged_into_feature = branch(&report, "sub-merged");
+        assert!(merged_into_feature.upstream_gone);
+        assert_eq!(merged_into_feature.merged, None);
+        assert_eq!(merged_into_feature.unique_commits, Some(0));
+        assert_eq!(
+            merged_into_feature.contained_in_remote.as_deref(),
+            Some("origin/release-2x")
+        );
     }
 
     #[tokio::test]

@@ -117,6 +117,7 @@ export interface BranchInfo {
   author: string;
   subject: string;
   uniqueCommits: number | null;
+  containedInRemote: string | null;
   merged: Merged | null;
   protection: Protection | null;
   worktree: string | null;
