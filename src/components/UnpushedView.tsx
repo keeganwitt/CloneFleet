@@ -24,6 +24,7 @@ interface Props {
   onChanged: (paths: string[]) => void;
   onOpenBranch?: (repo: string, branch: string) => void;
   onOpenChanges?: (repo: string) => void;
+  onOpenRepo?: (repo: string, tab: "changes" | "stashes" | "branches") => void;
 }
 
 const currentUnixTime = () => Math.floor(Date.now() / 1000);
@@ -100,6 +101,7 @@ export function UnpushedView({
   onChanged,
   onOpenBranch,
   onOpenChanges,
+  onOpenRepo,
 }: Props) {
   const [workFilter, setWorkFilter] = useState<"all" | "unpushed" | "stashes" | "changes">(
     initialFilter ?? "all",
@@ -375,6 +377,18 @@ export function UnpushedView({
             onToggleBranch={(name) => toggle(setSelectedBranches, key(repo, name))}
             onOpenBranch={onOpenBranch && ((branch) => onOpenBranch(repo, branch))}
             onOpenChanges={onOpenChanges && (() => onOpenChanges(repo))}
+            onOpenRepo={
+              onOpenRepo &&
+              (() =>
+                onOpenRepo(
+                  repo,
+                  workFilter === "stashes"
+                    ? "stashes"
+                    : workFilter === "changes"
+                      ? "changes"
+                      : "branches",
+                ))
+            }
           />
         );
       })}
@@ -395,6 +409,7 @@ interface SectionProps {
   onToggleBranch: (name: string) => void;
   onOpenBranch?: (branch: string) => void;
   onOpenChanges?: () => void;
+  onOpenRepo?: () => void;
 }
 
 function RepoSection({
@@ -410,6 +425,7 @@ function RepoSection({
   onToggleBranch,
   onOpenBranch,
   onOpenChanges,
+  onOpenRepo,
 }: SectionProps) {
   const name = basename(repo);
   const [expandedStash, setExpandedStash] = useState<string>();
@@ -601,7 +617,13 @@ function RepoSection({
   return (
     <section className="cleanup-repo">
       <h3 className="tree-row">
-        {name}
+        {onOpenRepo ? (
+          <button className="repo-name file-button" onClick={onOpenRepo}>
+            {name}
+          </button>
+        ) : (
+          name
+        )}
         {headline}
         <span className="muted repo-path">{repo}</span>
       </h3>

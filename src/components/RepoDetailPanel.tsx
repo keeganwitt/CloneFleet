@@ -392,6 +392,16 @@ function ChangesTab({
         >
           Unstage all
         </button>
+        <button
+          disabled={busy || !hasChanges}
+          onClick={() =>
+            void runChangeAction("Stash", () =>
+              api.runAction(path, { type: "stash", includeUntracked }),
+            )
+          }
+        >
+          Stash
+        </button>
         {canPush && (
           <button disabled={busy} onClick={handlePush}>
             Push{summary?.ahead ? ` (${summary.ahead})` : ""}
@@ -1027,6 +1037,22 @@ function BranchesTab({
             base={compareBase || undefined}
             baseOptions={refOptions.filter((r) => r !== branch)}
             onBaseChange={setCompareBase}
+            onPush={
+              summary?.hasRemotes
+                ? () =>
+                    void (async () => {
+                      const prompt = `Push ${branch} to its remote (setting upstream if needed)?`;
+                      if (!(await api.confirmDestructive(prompt, "Push branch"))) return;
+                      await runBranchAction("Push branch", () =>
+                        api.runAction(path, {
+                          type: "pushBranch",
+                          branch,
+                          setUpstream: true,
+                        }),
+                      );
+                    })()
+                : undefined
+            }
             onDelete={
               selectedInfo && !selectedInfo.protection
                 ? () => void handleDelete(selectedInfo)
@@ -1049,6 +1075,7 @@ function BranchDiffView({
   base: requestedBase,
   baseOptions,
   onBaseChange,
+  onPush,
   onDelete,
   busy,
   now,
@@ -1058,6 +1085,7 @@ function BranchDiffView({
   base: string | undefined;
   baseOptions: string[];
   onBaseChange: (base: string) => void;
+  onPush?: () => void;
   onDelete?: () => void;
   busy: boolean;
   now: number;
@@ -1090,6 +1118,11 @@ function BranchDiffView({
               ))}
             </select>
           </label>
+        )}
+        {onPush && (
+          <button disabled={busy} onClick={onPush}>
+            Push branch
+          </button>
         )}
         {onDelete && (
           <button disabled={busy} onClick={onDelete}>

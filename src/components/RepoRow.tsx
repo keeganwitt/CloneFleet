@@ -77,6 +77,11 @@ export function RepoRow({
     outcome?.status === "skipped" &&
     outcome.reason === "uncommittedChanges" &&
     repo.runningAction === undefined;
+  const canResolveDiverged =
+    outcome?.status === "failed" &&
+    outcome.message.includes("diverged") &&
+    repo.runningAction === undefined;
+  const hasOperation = Boolean(summary?.operation) && repo.runningAction === undefined;
 
   const submitCommit = () => {
     if (!commitMessage?.trim()) return;
@@ -181,6 +186,21 @@ export function RepoRow({
             <div className="inline-actions">
               <button onClick={() => onAction({ type: "stash" })}>Stash</button>
               <button onClick={() => setCommitMessage("")}>Commit…</button>
+            </div>
+          )}
+          {canResolveDiverged && (
+            <div className="inline-actions">
+              <button onClick={() => onAction({ type: "pull", strategy: "rebase" })}>
+                Pull (rebase)
+              </button>
+              <button onClick={() => onAction({ type: "pull", strategy: "merge" })}>
+                Pull (merge)
+              </button>
+            </div>
+          )}
+          {hasOperation && (
+            <div className="inline-actions">
+              <button onClick={() => onOpenDetails("changes")}>Resolve…</button>
             </div>
           )}
           {followUp && (

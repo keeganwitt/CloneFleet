@@ -224,7 +224,7 @@ function App() {
   };
 
   const startAction = (action: Action) => {
-    if (action.type === "pull" || action.type === "checkoutDefault")
+    if (action.type === "pull" || action.type === "checkoutDefault" || action.type === "pushBranch")
       setReview({ paths: targets, action });
     else void runOn(targets, action);
   };
@@ -243,7 +243,12 @@ function App() {
   const listPage = page.kind === "overview" || page.kind === "repos";
   const tabs =
     section === "repos" ? REPOSITORY_TABS : section === "cleanup" ? CLEANUP_TABS : undefined;
-  const reviewTitle = review?.action.type === "pull" ? "Review pull" : "Review branch switch";
+  const reviewTitle =
+    review?.action.type === "pull"
+      ? "Review pull"
+      : review?.action.type === "pushBranch"
+        ? "Review push"
+        : "Review branch switch";
   const reviewCount = review
     ? `${review.paths.length} ${review.paths.length === 1 ? "repository" : "repositories"}`
     : "";
@@ -469,6 +474,7 @@ function App() {
                 onChanged={changed}
                 onOpenBranch={(path, branch) => setDetail({ path, tab: "branches", branch })}
                 onOpenChanges={(path) => setDetail({ path, tab: "changes" })}
+                onOpenRepo={(path, tab) => setDetail({ path, tab })}
               />
             )}
 
@@ -614,7 +620,11 @@ function App() {
           title={reviewTitle}
           summary={reviewCount}
           confirmLabel={
-            review.action.type === "pull" ? `Pull ${reviewCount}` : `Switch ${reviewCount}`
+            review.action.type === "pull"
+              ? `Pull ${reviewCount}`
+              : review.action.type === "pushBranch"
+                ? `Push ${reviewCount}`
+                : `Switch ${reviewCount}`
           }
           onClose={() => setReview(undefined)}
           onConfirm={() => {
@@ -625,7 +635,9 @@ function App() {
           <p>
             {review.action.type === "pull"
               ? "Pull updates on the checked-out branches with a fast-forward only."
-              : "Switch each repository to its default branch."}
+              : review.action.type === "pushBranch"
+                ? "Push the checked-out branch of each repository to its remote, setting upstream if needed."
+                : "Switch each repository to its default branch."}
           </p>
           <ul className="review-targets">
             {review.paths.map((path) => (
