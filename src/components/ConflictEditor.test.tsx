@@ -97,4 +97,38 @@ describe("ConflictEditor", () => {
     );
     expect(onResolved).toHaveBeenCalledOnce();
   });
+
+  it("resolves and applies the entire file in one click with Accept Yours / Accept Theirs", async () => {
+    const user = userEvent.setup();
+    const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+    mockIPC((cmd, payload) => {
+      const args = (payload ?? {}) as Record<string, unknown>;
+      calls.push({ cmd, args });
+      if (cmd === "read_conflict") return sample;
+      if (cmd === "resolve_conflict") {
+        return {
+          outcome: { status: "succeeded", message: "Marked app.ts as resolved" },
+          followUp: null,
+          commands: [],
+        };
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+
+    const onResolved = vi.fn();
+    render(
+      <ConflictEditor path="/src/repo" file="app.ts" onResolved={onResolved} onClose={() => {}} />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Accept Theirs" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "resolve_conflict")?.args).toEqual({
+        path: "/src/repo",
+        file: "app.ts",
+        content: "top\ntheirs\nbottom\n",
+        markResolved: true,
+      }),
+    );
+    expect(onResolved).toHaveBeenCalledOnce();
+  });
 });

@@ -383,7 +383,7 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
     });
   };
 
-  const acceptAll = (side: "left" | "right") => {
+  const acceptAllAndApply = async (side: "left" | "right") => {
     const next: Record<number, HunkState> = {};
     for (const c of conflicts) {
       next[c.id] = {
@@ -394,8 +394,22 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
       };
     }
     setStates(next);
-    if (fullMode) {
-      setFullText(assembleContent(segments, next));
+    const content = assembleContent(segments, next);
+    setFullText(content);
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const label = side === "left" ? "Accept Yours" : "Accept Theirs";
+      const result = await api.resolveConflict(path, file, content, true);
+      recordAction(path, label, result.outcome, result.commands);
+      setFeedback(result.outcome);
+      if (result.outcome.status === "succeeded") {
+        onResolved();
+      }
+    } catch (error) {
+      setFeedback({ status: "failed", message: errorMessage(error) });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -663,11 +677,11 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
       <div className="toolbar conflict-footer">
         {conflictCount > 0 && (
           <div className="conflict-toolbar-actions">
-            <button disabled={busy} onClick={() => acceptAll("left")}>
-              Accept Left
+            <button disabled={busy} onClick={() => void acceptAllAndApply("left")}>
+              Accept Yours
             </button>
-            <button disabled={busy} onClick={() => acceptAll("right")}>
-              Accept Right
+            <button disabled={busy} onClick={() => void acceptAllAndApply("right")}>
+              Accept Theirs
             </button>
           </div>
         )}
