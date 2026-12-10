@@ -217,9 +217,22 @@ fn prepare(root: &Path) -> io::Result<()> {
                 root.display()
             )));
         }
-        fs::remove_dir_all(root)?;
+        // Keep MARKER in place while clearing so an interrupted or locked cleanup stays recoverable.
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            if entry.file_name() == MARKER {
+                continue;
+            }
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(&path)?;
+            } else {
+                fs::remove_file(&path)?;
+            }
+        }
+    } else {
+        fs::create_dir_all(root)?;
     }
-    fs::create_dir_all(root)?;
     fs::write(
         root.join(MARKER),
         "Created by the CloneFleet demo. Safe to delete.\n",
