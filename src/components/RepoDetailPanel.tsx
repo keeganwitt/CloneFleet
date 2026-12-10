@@ -535,10 +535,32 @@ function WorkingFileDiff({
 }) {
   const [sideBySide, setSideBySide] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
   const diff = useLoad<FileDiff>(
     () => api.workingFileDiff(path, change.path, change.kind === "untracked"),
     [path, change.path, change.kind, summary],
   );
+
+  const acceptSide = async (side: "ours" | "theirs") => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const label = side === "ours" ? "Accept Yours" : "Accept Theirs";
+      const result = await api.resolveConflictSide(path, change.path, side);
+      recordAction(path, label, result.outcome, result.commands);
+      if (result.outcome.status === "succeeded") {
+        onResolved();
+      } else {
+        setError(result.outcome.message);
+      }
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (diff.status === "loading") return <p className="muted">Loading diff…</p>;
   if (diff.status === "error") return <p className="error">{diff.error}</p>;
   return (
@@ -548,15 +570,30 @@ function WorkingFileDiff({
         <span className="muted">{changeCounts(diff.value)}</span>
         <span className="spacer" />
         {change.kind === "conflicted" && (
-          <button className="primary-button" onClick={() => setResolving(true)}>
-            Resolve conflicts…
-          </button>
+          <>
+            <button disabled={busy} onClick={() => void acceptSide("ours")}>
+              Accept Yours
+            </button>
+            <button disabled={busy} onClick={() => void acceptSide("theirs")}>
+              Accept Theirs
+            </button>
+            <button className="primary-button" disabled={busy} onClick={() => setResolving(true)}>
+              Resolve conflicts…
+            </button>
+          </>
         )}
-        <button onClick={() => setSideBySide(true)}>Side-by-side</button>
+        <button disabled={busy} onClick={() => setSideBySide(true)}>
+          Side-by-side
+        </button>
         <button aria-label={`Close diff for ${change.path}`} onClick={onClose}>
           Close
         </button>
       </div>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       <DiffView patch={diff.value.patch} truncated={diff.value.truncated} />
       {sideBySide && (
         <SideBySideDiffModal files={[diff.value]} onClose={() => setSideBySide(false)} />

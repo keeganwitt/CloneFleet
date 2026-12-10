@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::actions::{ActionResult, Outcome};
 use crate::git::{CommandRecord, Git, GitError, failure_message};
@@ -344,6 +344,54 @@ pub async fn resolve_conflict(
     let staged = git.run(&["add", "--", file]).await?;
     let outcome = if staged.success() {
         Outcome::succeeded(format!("Marked {file} as resolved"))
+    } else {
+        Outcome::failed(failure_message(&staged))
+    };
+    Ok(ActionResult {
+        outcome,
+        follow_up: None,
+        commands: git.into_log(),
+    })
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictSide {
+    Ours,
+    Theirs,
+}
+
+pub async fn resolve_conflict_side(
+    mut git: Git,
+    file: &str,
+    side: ConflictSide,
+) -> Result<ActionResult, GitError> {
+    if safe_file_path(git.repo(), file).is_none() {
+        return Ok(ActionResult {
+            outcome: Outcome::failed(format!("Invalid file path: {file}")),
+            follow_up: None,
+            commands: git.into_log(),
+        });
+    }
+    let flag = match side {
+        ConflictSide::Ours => "--ours",
+        ConflictSide::Theirs => "--theirs",
+    };
+    let checked = git.run(&["checkout", flag, "--", file]).await?;
+    if !checked.success() {
+        return Ok(ActionResult {
+            outcome: Outcome::failed(failure_message(&checked)),
+            follow_up: None,
+            commands: git.into_log(),
+        });
+    }
+    let staged = git.run(&["add", "--", file]).await?;
+    let label = match side {
+        ConflictSide::Ours => "ours",
+        ConflictSide::Theirs => "theirs",
+    };
+    let outcome = if staged.success() {
+        Outcome::succeeded(format!("Accepted {label} and marked {file} as resolved"))
     } else {
         Outcome::failed(failure_message(&staged))
     };

@@ -110,6 +110,8 @@ export const api = {
     invoke<ConflictFile>("read_conflict", { path, file }),
   resolveConflict: (path: string, file: string, content: string, markResolved: boolean) =>
     invoke<ActionResult>("resolve_conflict", { path, file, content, markResolved }),
+  resolveConflictSide: (path: string, file: string, side: "ours" | "theirs") =>
+    invoke<ActionResult>("resolve_conflict_side", { path, file, side }),
   listRebaseCommits: (path: string, onto: string) =>
     invoke<RebaseCommit[]>("list_rebase_commits", { path, onto }),
   runInteractiveRebase: (path: string, onto: string, entries: RebasePlanEntry[]) =>

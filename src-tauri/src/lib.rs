@@ -37,7 +37,7 @@ use artifacts::{ArtifactReport, Removal, Tier};
 use branches::BranchReport;
 use changes::FileChange;
 use cleanup::CleanupResult;
-use conflicts::ConflictFile;
+use conflicts::{ConflictFile, ConflictSide};
 use diff::{BranchDiff, FileDiff};
 use git::Git;
 use health::RepoHealth;
@@ -702,6 +702,20 @@ async fn resolve_conflict(
 }
 
 #[tauri::command]
+async fn resolve_conflict_side(
+    path: PathBuf,
+    file: String,
+    side: ConflictSide,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    conflicts::resolve_conflict_side(git, &file, side)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn list_rebase_commits(
     path: PathBuf,
     onto: String,
@@ -853,6 +867,7 @@ pub fn run() {
             working_file_diff,
             read_conflict,
             resolve_conflict,
+            resolve_conflict_side,
             list_rebase_commits,
             run_interactive_rebase,
             list_submodules,
