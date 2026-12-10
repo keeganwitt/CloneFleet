@@ -22,6 +22,8 @@ interface Props {
   paths: string[];
   initialFilter?: "unpushed" | "stashes";
   onChanged: (paths: string[]) => void;
+  onOpenBranch?: (repo: string, branch: string) => void;
+  onOpenChanges?: (repo: string) => void;
 }
 
 const currentUnixTime = () => Math.floor(Date.now() / 1000);
@@ -92,7 +94,13 @@ export function describeUnpushedBranch(branch: UnpushedBranch): string {
   return `${commits} (${where})${merged}`;
 }
 
-export function UnpushedView({ paths, initialFilter, onChanged }: Props) {
+export function UnpushedView({
+  paths,
+  initialFilter,
+  onChanged,
+  onOpenBranch,
+  onOpenChanges,
+}: Props) {
   const [workFilter, setWorkFilter] = useState<"all" | "unpushed" | "stashes" | "changes">(
     initialFilter ?? "all",
   );
@@ -365,6 +373,8 @@ export function UnpushedView({ paths, initialFilter, onChanged }: Props) {
             onApplyStash={(sha, pop) => void applyStash(repo, sha, pop)}
             isBranchSelected={(name) => selectedBranches.has(key(repo, name))}
             onToggleBranch={(name) => toggle(setSelectedBranches, key(repo, name))}
+            onOpenBranch={onOpenBranch && ((branch) => onOpenBranch(repo, branch))}
+            onOpenChanges={onOpenChanges && (() => onOpenChanges(repo))}
           />
         );
       })}
@@ -383,6 +393,8 @@ interface SectionProps {
   onApplyStash: (sha: string, pop: boolean) => void;
   isBranchSelected: (name: string) => boolean;
   onToggleBranch: (name: string) => void;
+  onOpenBranch?: (branch: string) => void;
+  onOpenChanges?: () => void;
 }
 
 function RepoSection({
@@ -396,6 +408,8 @@ function RepoSection({
   onApplyStash,
   isBranchSelected,
   onToggleBranch,
+  onOpenBranch,
+  onOpenChanges,
 }: SectionProps) {
   const name = basename(repo);
   const [expandedStash, setExpandedStash] = useState<string>();
@@ -457,7 +471,17 @@ function RepoSection({
             <ul className="change-list">
               {report.dirtyWorktrees.map((path) => (
                 <li key={path}>
-                  <code>{path}</code>
+                  {path === repo && onOpenChanges ? (
+                    <button
+                      className="file-button"
+                      title="Inspect uncommitted changes"
+                      onClick={onOpenChanges}
+                    >
+                      <code>{path}</code>
+                    </button>
+                  ) : (
+                    <code>{path}</code>
+                  )}
                 </li>
               ))}
             </ul>
@@ -479,7 +503,17 @@ function RepoSection({
                       />
                     </td>
                     <td>
-                      <code>{branch.name}</code>
+                      {onOpenBranch ? (
+                        <button
+                          className="file-button"
+                          title="View commits and diff"
+                          onClick={() => onOpenBranch(branch.name)}
+                        >
+                          <code>{branch.name}</code>
+                        </button>
+                      ) : (
+                        <code>{branch.name}</code>
+                      )}
                     </td>
                     <td className={branch.merged ? "muted" : "outcome-skipped"}>
                       {describeUnpushedBranch(branch)}

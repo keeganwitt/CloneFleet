@@ -467,6 +467,8 @@ function App() {
                 paths={toolPaths}
                 initialFilter={page.localWork}
                 onChanged={changed}
+                onOpenBranch={(path, branch) => setDetail({ path, tab: "branches", branch })}
+                onOpenChanges={(path) => setDetail({ path, tab: "changes" })}
               />
             )}
 

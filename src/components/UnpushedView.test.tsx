@@ -308,4 +308,25 @@ describe("UnpushedView", () => {
     );
     expect(await screen.findByText("Popped stash")).toBeInTheDocument();
   });
+
+  it("opens the branch diff viewer and uncommitted changes panel when clicked", async () => {
+    const user = userEvent.setup();
+    mockBackend();
+    const onOpenBranch = vi.fn();
+    const onOpenChanges = vi.fn();
+    render(
+      <UnpushedView
+        paths={["/busy"]}
+        onChanged={() => {}}
+        onOpenBranch={onOpenBranch}
+        onOpenChanges={onOpenChanges}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "local-only" }));
+    expect(onOpenBranch).toHaveBeenCalledWith("/busy", "local-only");
+
+    await user.click(screen.getByRole("button", { name: "/busy" }));
+    expect(onOpenChanges).toHaveBeenCalledWith("/busy");
+  });
 });
