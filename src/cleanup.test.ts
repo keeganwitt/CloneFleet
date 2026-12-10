@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { categorizeBranch, describeBranch, formatAge, worktreeState } from "./cleanup";
+import {
+  categorizeBranch,
+  compareCleanupItems,
+  describeBranch,
+  formatAge,
+  nextCleanupSort,
+  worktreeState,
+  type CleanupSort,
+  type CleanupSortFields,
+} from "./cleanup";
 import type { BranchInfo, WorktreeInfo } from "./types";
 
 const DAY = 86_400;
@@ -107,5 +116,104 @@ describe("worktreeState", () => {
       expect(state(overrides)).toMatchObject({ category: "protected", selectable: false });
     }
     expect(state({ dirty: true }).label).toBe("Has uncommitted or untracked files");
+  });
+});
+
+describe("compareCleanupItems and nextCleanupSort", () => {
+  const item = (overrides: Partial<CleanupSortFields>): CleanupSortFields => ({
+    repo: "/ws/alpha",
+    repoLabel: "alpha",
+    name: "feat",
+    fullName: "feat",
+    category: "merged",
+    statusLabel: "Merged",
+    reason: "Merged into main",
+    lastCommitUnix: NOW - DAY,
+    ...overrides,
+  });
+
+  const order = (list: CleanupSortFields[], sort: CleanupSort) =>
+    [...list].sort((a, b) => compareCleanupItems(a, b, sort)).map((entry) => entry.name);
+
+  it("sorts by item, repository, reason, and last commit with nulls last", () => {
+    const entries = [
+      item({
+        name: "zeta",
+        fullName: "zeta",
+        repo: "/ws/beta",
+        repoLabel: "beta",
+        category: "stale",
+        statusLabel: "Stale",
+        reason: "2 commits not on default branch",
+        lastCommitUnix: NOW - 200 * DAY,
+      }),
+      item({
+        name: "alpha",
+        fullName: "alpha",
+        repo: "/ws/gamma",
+        repoLabel: "gamma",
+        category: "remoteDeleted",
+        statusLabel: "Remote deleted",
+        reason: "origin/alpha was deleted",
+        lastCommitUnix: NOW - 10 * DAY,
+      }),
+      item({
+        name: "missing",
+        fullName: "/wt/missing",
+        repo: "/ws/alpha",
+        repoLabel: "alpha",
+        category: "merged",
+        statusLabel: "Ready to remove",
+        reason: "Directory missing",
+        lastCommitUnix: null,
+      }),
+    ];
+
+    expect(order(entries, { key: "item", direction: "ascending" })).toEqual([
+      "alpha",
+      "missing",
+      "zeta",
+    ]);
+    expect(order(entries, { key: "item", direction: "descending" })).toEqual([
+      "zeta",
+      "missing",
+      "alpha",
+    ]);
+    expect(order(entries, { key: "repo", direction: "ascending" })).toEqual([
+      "missing",
+      "zeta",
+      "alpha",
+    ]);
+    expect(order(entries, { key: "reason", direction: "ascending" })).toEqual([
+      "missing",
+      "alpha",
+      "zeta",
+    ]);
+    expect(order(entries, { key: "reason", direction: "descending" })).toEqual([
+      "zeta",
+      "alpha",
+      "missing",
+    ]);
+    expect(order(entries, { key: "lastCommit", direction: "ascending" })).toEqual([
+      "zeta",
+      "alpha",
+      "missing",
+    ]);
+    expect(order(entries, { key: "lastCommit", direction: "descending" })).toEqual([
+      "alpha",
+      "zeta",
+      "missing",
+    ]);
+  });
+
+  it("toggles direction on the active column and starts ascending on a new column", () => {
+    expect(nextCleanupSort({ key: "item", direction: "ascending" }, "item")).toEqual({
+      key: "item",
+      direction: "descending",
+    });
+    expect(nextCleanupSort({ key: "item", direction: "descending" }, "lastCommit")).toEqual({
+      key: "lastCommit",
+      direction: "ascending",
+    });
   });
 });
