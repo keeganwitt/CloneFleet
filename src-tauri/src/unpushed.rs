@@ -2,10 +2,12 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::actions::{Outcome, SkipReason};
+use crate::actions::{ActionResult, Outcome, SkipReason, blocked_by_operation};
 use crate::branches::{Merged, RepoContext, fetch_remotes, merge_evidence, worktree_dirty};
 use crate::cleanup::{CleanupResult, ItemOutcome};
+use crate::diff::{FileDiff, build_file_diffs};
 use crate::git::{Git, GitError, failure_message};
+use crate::status::repo_status;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -151,6 +153,131 @@ pub async fn drop_stashes(mut git: Git, shas: &[String]) -> Result<CleanupResult
         items,
         commands: git.into_log(),
     })
+}
+
+fn stash_action_result(outcome: Outcome, git: Git) -> ActionResult {
+    ActionResult {
+        outcome,
+        follow_up: None,
+        commands: git.into_log(),
+    }
+}
+
+pub async fn stash_diff(git: &mut Git, sha: &str) -> Result<Vec<FileDiff>, GitError> {
+    let stashes = list_stashes(git).await?;
+    let Some(stash) = stashes.iter().find(|s| s.sha == sha) else {
+        return Err(GitError::Failed {
+            args: "stash show".into(),
+            message: "Stash no longer exists".into(),
+        });
+    };
+    let reference = format!("stash@{{{}}}", stash.index);
+
+    let numstat = git
+        .run(&[
+            "stash",
+            "show",
+            "--include-untracked",
+            "--no-color",
+            "-M",
+            "--numstat",
+            "-z",
+            &reference,
+        ])
+        .await?;
+    let (numstat_out, patch_out) = if numstat.success() {
+        let patch = git
+            .run_ok(&[
+                "stash",
+                "show",
+                "--include-untracked",
+                "-p",
+                "--no-color",
+                "--no-ext-diff",
+                "-M",
+                &reference,
+            ])
+            .await?;
+        (numstat.stdout, patch)
+    } else {
+        let numstat_fallback = git
+            .run_ok(&[
+                "stash",
+                "show",
+                "--no-color",
+                "-M",
+                "--numstat",
+                "-z",
+                &reference,
+            ])
+            .await?;
+        let patch_fallback = git
+            .run_ok(&[
+                "stash",
+                "show",
+                "-p",
+                "--no-color",
+                "--no-ext-diff",
+                "-M",
+                &reference,
+            ])
+            .await?;
+        (numstat_fallback, patch_fallback)
+    };
+    Ok(build_file_diffs(&numstat_out, &patch_out))
+}
+
+pub async fn stash_apply(mut git: Git, sha: &str, pop: bool) -> Result<ActionResult, GitError> {
+    let status = repo_status(&mut git).await?;
+    if let Some(blocked) = blocked_by_operation(&status) {
+        return Ok(stash_action_result(blocked, git));
+    }
+    let stashes = list_stashes(&mut git).await?;
+    let Some(stash) = stashes.iter().find(|s| s.sha == sha) else {
+        return Ok(stash_action_result(
+            Outcome::skipped(SkipReason::NotFound, "Stash no longer exists"),
+            git,
+        ));
+    };
+    let reference = format!("stash@{{{}}}", stash.index);
+    let subcmd = if pop { "pop" } else { "apply" };
+    let record = git.run(&["stash", subcmd, &reference]).await?;
+    let outcome = if record.success() {
+        let verb = if pop { "Popped" } else { "Applied" };
+        Outcome::succeeded(format!("{verb} {}", stash.message))
+    } else {
+        Outcome::failed(failure_message(&record))
+    };
+    Ok(stash_action_result(outcome, git))
+}
+
+pub async fn stash_branch(mut git: Git, sha: &str, branch: &str) -> Result<ActionResult, GitError> {
+    let branch = branch.trim();
+    if branch.is_empty() || branch.starts_with('-') {
+        return Ok(stash_action_result(
+            Outcome::failed("A valid branch name is required"),
+            git,
+        ));
+    }
+    let status = repo_status(&mut git).await?;
+    if let Some(blocked) = blocked_by_operation(&status) {
+        return Ok(stash_action_result(blocked, git));
+    }
+    let stashes = list_stashes(&mut git).await?;
+    let Some(stash) = stashes.iter().find(|s| s.sha == sha) else {
+        return Ok(stash_action_result(
+            Outcome::skipped(SkipReason::NotFound, "Stash no longer exists"),
+            git,
+        ));
+    };
+    let reference = format!("stash@{{{}}}", stash.index);
+    let record = git.run(&["stash", "branch", branch, &reference]).await?;
+    let outcome = if record.success() {
+        Outcome::succeeded(format!("Created branch {branch} from {}", stash.message))
+    } else {
+        Outcome::failed(failure_message(&record))
+    };
+    Ok(stash_action_result(outcome, git))
 }
 
 #[cfg(test)]
@@ -322,6 +449,73 @@ mod tests {
         assert_eq!(
             outcomes[2],
             &Outcome::skipped(SkipReason::NotFound, "Stash no longer exists")
+        );
+    }
+
+    #[tokio::test]
+    async fn shows_stash_diff_including_untracked_files() {
+        let fixture = Fixture::new();
+        fs::write(fixture.work.join("README.md"), "stashed\n").unwrap();
+        fs::write(fixture.work.join("extra.txt"), "new\n").unwrap();
+        fixture.git(
+            &fixture.work,
+            &["stash", "push", "--include-untracked", "-m", "with extra"],
+        );
+
+        let stashes = list_stashes(&mut Git::new(&fixture.work)).await.unwrap();
+        let files = stash_diff(&mut Git::new(&fixture.work), &stashes[0].sha)
+            .await
+            .unwrap();
+        assert!(
+            files
+                .iter()
+                .any(|f| f.path == "README.md" && f.patch.contains("+stashed"))
+        );
+        assert!(
+            files
+                .iter()
+                .any(|f| f.path == "extra.txt" && f.patch.contains("+new"))
+        );
+    }
+
+    #[tokio::test]
+    async fn applies_pops_and_branches_from_stashes() {
+        let fixture = Fixture::new();
+        stash(&fixture, "applied\n", "first");
+        let stashes = list_stashes(&mut Git::new(&fixture.work)).await.unwrap();
+        let sha = stashes[0].sha.clone();
+
+        let applied = stash_apply(Git::new(&fixture.work), &sha, false)
+            .await
+            .unwrap();
+        assert!(matches!(applied.outcome, Outcome::Succeeded { .. }));
+        assert_eq!(
+            fs::read_to_string(fixture.work.join("README.md")).unwrap(),
+            "applied\n"
+        );
+        assert_eq!(stash_messages(&fixture).len(), 1);
+
+        fixture.git(&fixture.work, &["restore", "README.md"]);
+        let branched = stash_branch(Git::new(&fixture.work), &sha, "from-stash")
+            .await
+            .unwrap();
+        assert!(matches!(branched.outcome, Outcome::Succeeded { .. }));
+        assert_eq!(
+            fixture.git(&fixture.work, &["branch", "--show-current"]),
+            "from-stash"
+        );
+        assert!(stash_messages(&fixture).is_empty());
+
+        stash(&fixture, "popped\n", "second");
+        let stashes = list_stashes(&mut Git::new(&fixture.work)).await.unwrap();
+        let popped = stash_apply(Git::new(&fixture.work), &stashes[0].sha, true)
+            .await
+            .unwrap();
+        assert!(matches!(popped.outcome, Outcome::Succeeded { .. }));
+        assert!(stash_messages(&fixture).is_empty());
+        assert_eq!(
+            fs::read_to_string(fixture.work.join("README.md")).unwrap(),
+            "popped\n"
         );
     }
 }

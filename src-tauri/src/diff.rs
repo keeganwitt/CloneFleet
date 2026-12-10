@@ -119,6 +119,25 @@ fn invalid(args: &str, message: impl Into<String>) -> GitError {
     }
 }
 
+pub(crate) fn build_file_diffs(numstat: &str, patch: &str) -> Vec<FileDiff> {
+    let patches = split_patches(patch);
+    parse_numstat_z(numstat)
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let (patch, truncated) = truncate_patch(patches.get(index).copied().unwrap_or(""));
+            FileDiff {
+                path: entry.path,
+                old_path: entry.old_path,
+                additions: entry.additions,
+                deletions: entry.deletions,
+                patch,
+                truncated,
+            }
+        })
+        .collect()
+}
+
 pub async fn branch_diff(
     git: &mut Git,
     branch: &str,
@@ -159,22 +178,7 @@ pub async fn branch_diff(
     let patch = git
         .run_ok(&["diff", "--no-color", "--no-ext-diff", "-M", &symmetric])
         .await?;
-    let patches = split_patches(&patch);
-    let files = parse_numstat_z(&numstat)
-        .into_iter()
-        .enumerate()
-        .map(|(index, entry)| {
-            let (patch, truncated) = truncate_patch(patches.get(index).copied().unwrap_or(""));
-            FileDiff {
-                path: entry.path,
-                old_path: entry.old_path,
-                additions: entry.additions,
-                deletions: entry.deletions,
-                patch,
-                truncated,
-            }
-        })
-        .collect();
+    let files = build_file_diffs(&numstat, &patch);
 
     Ok(BranchDiff {
         branch: branch.to_string(),

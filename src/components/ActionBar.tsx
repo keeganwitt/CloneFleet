@@ -12,9 +12,14 @@ interface Props {
 }
 
 const ACTIONS: [Action, string][] = [
+  [{ type: "pushBranch", setUpstream: true }, "Push…"],
   [{ type: "checkoutDefault" }, "Check out default branch…"],
   [{ type: "rebaseFork" }, "Rebase fork on upstream"],
   [{ type: "syncDefaultBranch" }, "Check default branch"],
+  [{ type: "updateSubmodules" }, "Update submodules"],
+  [{ type: "runGc" }, "Run git gc"],
+  [{ type: "lfsPull" }, "Git LFS pull"],
+  [{ type: "lfsPrune" }, "Git LFS prune"],
 ];
 
 export function ActionPanel(props: Props) {

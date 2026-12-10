@@ -16,13 +16,27 @@ export interface RepoSummary {
   hasRemotes: boolean;
 }
 
+export type PullStrategy = "fastForwardOnly" | "rebase" | "merge";
+
 export type Action =
   | { type: "checkoutDefault" }
-  | { type: "pull" }
-  | { type: "stash" }
-  | { type: "commit"; message: string }
+  | { type: "pull"; strategy?: PullStrategy }
+  | { type: "switchBranch"; branch: string }
+  | { type: "createBranch"; name: string; from?: string | null }
+  | { type: "rebaseOnto"; target: string; allowConflicts?: boolean }
+  | { type: "mergeBranch"; target: string; allowConflicts?: boolean }
+  | { type: "abortOperation" }
+  | { type: "continueOperation" }
+  | { type: "skipOperation" }
+  | { type: "updateSubmodules" }
+  | { type: "runGc"; aggressive?: boolean }
+  | { type: "lfsPull" }
+  | { type: "lfsPrune" }
+  | { type: "stash"; message?: string | null; includeUntracked?: boolean }
+  | { type: "commit"; message: string; includeUntracked?: boolean; stagedOnly?: boolean }
   | { type: "rebaseFork" }
   | { type: "push"; plan: PushPlan }
+  | { type: "pushBranch"; branch?: string | null; setUpstream?: boolean }
   | { type: "fetch" }
   | { type: "syncDefaultBranch" }
   | { type: "renameBranch"; remote: string; from: string; to: string }
@@ -218,6 +232,51 @@ export interface BranchDiff {
   commits: CommitInfo[];
   commitsTruncated: boolean;
   files: FileDiff[];
+}
+
+export type ConflictSegment =
+  | { kind: "context"; text: string }
+  | {
+      kind: "conflict";
+      id: number;
+      oursLabel: string;
+      theirsLabel: string;
+      ours: string;
+      base: string | null;
+      theirs: string;
+    };
+
+export interface ConflictFile {
+  path: string;
+  raw: string;
+  segments: ConflictSegment[];
+  conflictCount: number;
+}
+
+export interface RebaseCommit {
+  sha: string;
+  shortSha: string;
+  author: string;
+  dateUnix: number;
+  subject: string;
+  body: string;
+}
+
+export type RebaseAction = "pick" | "reword" | "squash" | "fixup" | "drop";
+
+export interface RebasePlanEntry {
+  action: RebaseAction;
+  sha: string;
+  message?: string | null;
+}
+
+export type SubmoduleState = "clean" | "uninitialized" | "outOfSync" | "conflict";
+
+export interface SubmoduleInfo {
+  path: string;
+  sha: string;
+  state: SubmoduleState;
+  describe: string | null;
 }
 
 export type Theme = "system" | "light" | "dark";

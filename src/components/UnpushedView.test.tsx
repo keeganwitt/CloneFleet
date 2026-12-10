@@ -94,6 +94,32 @@ function mockBackend(confirmed = true) {
           })),
           commands: [],
         };
+      case "push_branches":
+        return {
+          items: (args.branches as string[]).map((item) => ({
+            item,
+            status: "succeeded",
+            message: `Pushed ${item} to origin`,
+          })),
+          commands: [],
+        };
+      case "stash_diff":
+        return [
+          {
+            path: "README.md",
+            oldPath: null,
+            additions: 1,
+            deletions: 0,
+            patch: "diff --git a/README.md b/README.md\n@@ -1 +1,2 @@\n+stashed line\n",
+            truncated: false,
+          },
+        ];
+      case "stash_apply":
+        return {
+          outcome: { status: "succeeded", message: args.pop ? "Popped stash" : "Applied stash" },
+          followUp: null,
+          commands: [],
+        };
       case "drop_stashes":
         return {
           items: (args.stashes as string[]).map((item) => ({
@@ -247,5 +273,60 @@ describe("UnpushedView", () => {
         .slice(2)
         .map((c) => c.args.fetch),
     ).toEqual([false, false]);
+  });
+
+  it("pushes selected unpushed branches after confirmation", async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend();
+    const onChanged = renderView();
+    await user.click(await screen.findByLabelText("Select branch local-only in busy"));
+    await user.click(screen.getByRole("button", { name: "Push 1 branch" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "push_branches")?.args).toEqual({
+        path: "/busy",
+        branches: ["local-only"],
+      }),
+    );
+    expect(await screen.findByText("Pushed local-only to origin")).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledWith(["/busy"]);
+  });
+
+  it("previews stash diffs and applies stashes inline", async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend();
+    renderView();
+    await user.click(await screen.findByRole("button", { name: "Diff stash 0 in busy" }));
+    expect(await screen.findByText("README.md")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Pop stash 0 in busy" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "stash_apply")?.args).toEqual({
+        path: "/busy",
+        sha: "s0",
+        pop: true,
+      }),
+    );
+    expect(await screen.findByText("Popped stash")).toBeInTheDocument();
+  });
+
+  it("opens the branch diff viewer and uncommitted changes panel when clicked", async () => {
+    const user = userEvent.setup();
+    mockBackend();
+    const onOpenBranch = vi.fn();
+    const onOpenChanges = vi.fn();
+    render(
+      <UnpushedView
+        paths={["/busy"]}
+        onChanged={() => {}}
+        onOpenBranch={onOpenBranch}
+        onOpenChanges={onOpenChanges}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "local-only" }));
+    expect(onOpenBranch).toHaveBeenCalledWith("/busy", "local-only");
+
+    await user.click(screen.getByRole("button", { name: "/busy" }));
+    expect(onOpenChanges).toHaveBeenCalledWith("/busy");
   });
 });

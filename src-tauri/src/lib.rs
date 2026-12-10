@@ -4,6 +4,7 @@ mod artifacts;
 mod branches;
 mod changes;
 mod cleanup;
+mod conflicts;
 pub mod demo;
 mod diff;
 mod discovery;
@@ -12,6 +13,8 @@ mod git;
 mod health;
 mod inactive;
 mod launch;
+mod maintenance;
+mod rebase;
 mod remote_health;
 mod remotes;
 mod status;
@@ -34,13 +37,16 @@ use artifacts::{ArtifactReport, Removal, Tier};
 use branches::BranchReport;
 use changes::FileChange;
 use cleanup::CleanupResult;
+use conflicts::{ConflictFile, ConflictSide};
 use diff::{BranchDiff, FileDiff};
 use git::Git;
 use health::RepoHealth;
 use inactive::{CloneActivity, CloneReview};
+use maintenance::SubmoduleInfo;
+use rebase::{RebaseCommit, RebasePlanEntry};
 use remote_health::{RemoteCheck, RemoteInfo};
 use store::{BranchSettings, Config};
-use unpushed::UnpushedReport;
+use unpushed::{StashEntry, UnpushedReport};
 use workspace::WorkspaceView;
 
 const MAX_CONCURRENT_REPOS: usize = 8;
@@ -350,6 +356,71 @@ async fn list_changes(
 }
 
 #[tauri::command]
+async fn stage_files(
+    path: PathBuf,
+    files: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    changes::stage_files(git, &files)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn unstage_files(
+    path: PathBuf,
+    files: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    changes::unstage_files(git, &files)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stage_all(
+    path: PathBuf,
+    include_untracked: bool,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    changes::stage_all(git, include_untracked)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn discard_changes(
+    path: PathBuf,
+    files: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    changes::discard_changes(git, &files)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn push_branches(
+    path: PathBuf,
+    branches: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<CleanupResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    fork::push_branches(git, &branches)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn analyze_branches(
     path: PathBuf,
     fetch: bool,
@@ -438,6 +509,59 @@ async fn drop_stashes(
     let git = state.git(&path)?;
     let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
     unpushed::drop_stashes(git, &stashes)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_stashes(
+    path: PathBuf,
+    state: State<'_, AppState>,
+) -> Result<Vec<StashEntry>, String> {
+    let mut git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    unpushed::list_stashes(&mut git)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stash_diff(
+    path: PathBuf,
+    sha: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<FileDiff>, String> {
+    let mut git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    unpushed::stash_diff(&mut git, &sha)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stash_apply(
+    path: PathBuf,
+    sha: String,
+    pop: bool,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    unpushed::stash_apply(git, &sha, pop)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stash_branch(
+    path: PathBuf,
+    sha: String,
+    branch: String,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    unpushed::stash_branch(git, &sha, &branch)
         .await
         .map_err(|e| e.to_string())
 }
@@ -552,6 +676,85 @@ async fn working_file_diff(
 }
 
 #[tauri::command]
+async fn read_conflict(
+    path: PathBuf,
+    file: String,
+    state: State<'_, AppState>,
+) -> Result<ConflictFile, String> {
+    let mut git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    conflicts::read_conflict(&mut git, &file).await
+}
+
+#[tauri::command]
+async fn resolve_conflict(
+    path: PathBuf,
+    file: String,
+    content: String,
+    mark_resolved: bool,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    conflicts::resolve_conflict(git, &file, &content, mark_resolved)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn resolve_conflict_side(
+    path: PathBuf,
+    file: String,
+    side: ConflictSide,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    conflicts::resolve_conflict_side(git, &file, side)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_rebase_commits(
+    path: PathBuf,
+    onto: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<RebaseCommit>, String> {
+    let mut git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    rebase::list_rebase_commits(&mut git, &onto)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn run_interactive_rebase(
+    path: PathBuf,
+    onto: String,
+    entries: Vec<RebasePlanEntry>,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    rebase::run_interactive_rebase(git, &onto, &entries)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_submodules(
+    path: PathBuf,
+    state: State<'_, AppState>,
+) -> Result<Vec<SubmoduleInfo>, String> {
+    let mut git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    maintenance::list_submodules(&mut git)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn clone_activity(
     path: PathBuf,
     state: State<'_, AppState>,
@@ -638,6 +841,11 @@ pub fn run() {
             run_action,
             cancel_run,
             list_changes,
+            stage_files,
+            unstage_files,
+            stage_all,
+            discard_changes,
+            push_branches,
             analyze_branches,
             delete_branches,
             remove_worktrees,
@@ -645,6 +853,10 @@ pub fn run() {
             delete_artifacts,
             analyze_unpushed,
             drop_stashes,
+            list_stashes,
+            stash_diff,
+            stash_apply,
+            stash_branch,
             list_branch_names,
             get_branch_settings,
             set_branch_settings,
@@ -653,6 +865,12 @@ pub fn run() {
             check_remotes,
             branch_diff,
             working_file_diff,
+            read_conflict,
+            resolve_conflict,
+            resolve_conflict_side,
+            list_rebase_commits,
+            run_interactive_rebase,
+            list_submodules,
             clone_activity,
             trash_clone
         ])

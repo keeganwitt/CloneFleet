@@ -1,24 +1,83 @@
 use serde::{Deserialize, Serialize};
 
-use crate::fork::{PushPlan, push, rebase_fork};
+use crate::changes::list_changes;
+use crate::fork::{PushPlan, push, push_branch, rebase_fork};
 use crate::git::{CommandRecord, Git, GitError, failure_message};
+use crate::maintenance::{lfs_prune, lfs_pull, run_gc, update_submodules};
 use crate::remotes::{fetch_all, rename_branch, sync_default_branch};
-use crate::status::{RepoStatus, default_branch, repo_status};
+use crate::status::{
+    InProgressOperation, RepoStatus, default_branch, detect_operation, repo_status,
+};
 
 pub const STASH_MESSAGE: &str = "Stashed by CloneFleet";
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PullStrategy {
+    #[default]
+    FastForwardOnly,
+    Rebase,
+    Merge,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Action {
     CheckoutDefault,
-    Pull,
-    Stash,
+    Pull {
+        #[serde(default)]
+        strategy: PullStrategy,
+    },
+    SwitchBranch {
+        branch: String,
+    },
+    CreateBranch {
+        name: String,
+        #[serde(default)]
+        from: Option<String>,
+    },
+    RebaseOnto {
+        target: String,
+        #[serde(default)]
+        allow_conflicts: bool,
+    },
+    MergeBranch {
+        target: String,
+        #[serde(default)]
+        allow_conflicts: bool,
+    },
+    AbortOperation,
+    ContinueOperation,
+    SkipOperation,
+    UpdateSubmodules,
+    RunGc {
+        #[serde(default)]
+        aggressive: bool,
+    },
+    LfsPull,
+    LfsPrune,
+    Stash {
+        #[serde(default)]
+        message: Option<String>,
+        #[serde(default)]
+        include_untracked: bool,
+    },
     Commit {
         message: String,
+        #[serde(default)]
+        include_untracked: bool,
+        #[serde(default)]
+        staged_only: bool,
     },
     RebaseFork,
     Push {
         plan: PushPlan,
+    },
+    PushBranch {
+        #[serde(default)]
+        branch: Option<String>,
+        #[serde(default)]
+        set_upstream: bool,
     },
     Fetch,
     SyncDefaultBranch,
@@ -198,13 +257,43 @@ pub async fn run_action(mut git: Git, action: &Action) -> ActionResult {
     let alone = |outcome: Result<Outcome, GitError>| outcome.map(|o| (o, None));
     let (outcome, follow_up) = match action {
         Action::CheckoutDefault => alone(checkout_default(&mut git).await),
-        Action::Pull => alone(pull(&mut git).await),
-        Action::Stash => alone(stash(&mut git).await),
-        Action::Commit { message } => alone(commit(&mut git, message).await),
+        Action::Pull { strategy } => alone(pull(&mut git, *strategy).await),
+        Action::SwitchBranch { branch } => alone(switch_branch(&mut git, branch).await),
+        Action::CreateBranch { name, from } => {
+            alone(create_branch(&mut git, name, from.as_deref()).await)
+        }
+        Action::RebaseOnto {
+            target,
+            allow_conflicts,
+        } => alone(rebase_onto(&mut git, target, *allow_conflicts).await),
+        Action::MergeBranch {
+            target,
+            allow_conflicts,
+        } => alone(merge_branch(&mut git, target, *allow_conflicts).await),
+        Action::AbortOperation => alone(abort_operation(&mut git).await),
+        Action::ContinueOperation => alone(continue_operation(&mut git).await),
+        Action::SkipOperation => alone(skip_operation(&mut git).await),
+        Action::UpdateSubmodules => alone(update_submodules(&mut git).await),
+        Action::RunGc { aggressive } => alone(run_gc(&mut git, *aggressive).await),
+        Action::LfsPull => alone(lfs_pull(&mut git).await),
+        Action::LfsPrune => alone(lfs_prune(&mut git).await),
+        Action::Stash {
+            message,
+            include_untracked,
+        } => alone(stash(&mut git, message.as_deref(), *include_untracked).await),
+        Action::Commit {
+            message,
+            include_untracked,
+            staged_only,
+        } => alone(commit(&mut git, message, *include_untracked, *staged_only).await),
         Action::RebaseFork => rebase_fork(&mut git)
             .await
             .map(|(outcome, plan)| (outcome, plan.map(|plan| Action::Push { plan }))),
         Action::Push { plan } => alone(push(&mut git, plan).await),
+        Action::PushBranch {
+            branch,
+            set_upstream,
+        } => alone(push_branch(&mut git, branch.as_deref(), *set_upstream).await),
         Action::Fetch => fetch_all(&mut git).await,
         Action::SyncDefaultBranch => sync_default_branch(&mut git).await,
         Action::SetRemoteUrl { remote, url } => {
@@ -286,7 +375,7 @@ async fn checkout_default(git: &mut Git) -> Result<Outcome, GitError> {
     })
 }
 
-async fn pull(git: &mut Git) -> Result<Outcome, GitError> {
+async fn pull(git: &mut Git, strategy: PullStrategy) -> Result<Outcome, GitError> {
     let status = repo_status(git).await?;
     if let Some(blocked) = blocked_by_operation(&status) {
         return Ok(blocked);
@@ -305,19 +394,30 @@ async fn pull(git: &mut Git) -> Result<Outcome, GitError> {
     }
 
     let before = git.run_ok(&["rev-parse", "HEAD"]).await?;
-    let pulled = git
-        .run(&[
+    let args: &[&str] = match strategy {
+        PullStrategy::FastForwardOnly => &[
             "pull",
             "--no-rebase",
             "--ff-only",
             "--no-autostash",
             "--prune",
-        ])
-        .await?;
+        ],
+        PullStrategy::Rebase => &["pull", "--rebase", "--no-autostash", "--prune"],
+        PullStrategy::Merge => &[
+            "pull",
+            "--no-rebase",
+            "--no-edit",
+            "--no-autostash",
+            "--prune",
+        ],
+    };
+    let pulled = git.run(args).await?;
     if !pulled.success() {
         let message = failure_message(&pulled);
         return Ok(Outcome::failed(
-            if message.contains("Not possible to fast-forward") {
+            if strategy == PullStrategy::FastForwardOnly
+                && message.contains("Not possible to fast-forward")
+            {
                 format!("{branch} has diverged from its upstream; fast-forward is not possible")
             } else {
                 message
@@ -335,34 +435,300 @@ async fn pull(git: &mut Git) -> Result<Outcome, GitError> {
         .trim()
         .parse()
         .unwrap_or(0);
-    Ok(Outcome::succeeded(format!(
-        "Fast-forwarded {branch} by {}",
-        plural(count, "commit")
-    )))
+    let message = match strategy {
+        PullStrategy::FastForwardOnly => {
+            format!("Fast-forwarded {branch} by {}", plural(count, "commit"))
+        }
+        PullStrategy::Rebase => format!("Rebased {branch} onto upstream"),
+        PullStrategy::Merge => format!("Merged upstream into {branch}"),
+    };
+    Ok(Outcome::succeeded(message))
 }
 
-async fn stash(git: &mut Git) -> Result<Outcome, GitError> {
+async fn switch_branch(git: &mut Git, branch: &str) -> Result<Outcome, GitError> {
+    let branch = branch.trim();
+    if branch.is_empty() || branch.starts_with('-') {
+        return Ok(Outcome::failed("A valid branch name is required"));
+    }
     let status = repo_status(git).await?;
     if let Some(blocked) = blocked_by_operation(&status) {
         return Ok(blocked);
     }
-    if status.working_tree.tracked_changes == 0 {
+    if status.working_tree.branch.as_deref() == Some(branch) {
+        return Ok(Outcome::succeeded(format!("Already on {branch}")));
+    }
+    let dirty = status.working_tree.tracked_changes + status.working_tree.conflicts;
+    if dirty > 0 {
+        return Ok(Outcome::skipped(
+            SkipReason::UncommittedChanges,
+            format!("{} with uncommitted changes", plural(dirty, "file")),
+        ));
+    }
+    let switched = git.run(&["switch", branch]).await?;
+    Ok(if switched.success() {
+        Outcome::succeeded(format!("Switched to {branch}"))
+    } else {
+        Outcome::failed(failure_message(&switched))
+    })
+}
+
+async fn create_branch(git: &mut Git, name: &str, from: Option<&str>) -> Result<Outcome, GitError> {
+    let name = name.trim();
+    if name.is_empty() || name.starts_with('-') {
+        return Ok(Outcome::failed("A valid branch name is required"));
+    }
+    let from = from.map(str::trim).filter(|s| !s.is_empty());
+    if from.is_some_and(|f| f.starts_with('-')) {
+        return Ok(Outcome::failed("Invalid base ref"));
+    }
+    let status = repo_status(git).await?;
+    if let Some(blocked) = blocked_by_operation(&status) {
+        return Ok(blocked);
+    }
+    let mut args = vec!["switch", "--create", name];
+    if let Some(base) = from {
+        args.push(base);
+    }
+    let created = git.run(&args).await?;
+    Ok(if created.success() {
+        Outcome::succeeded(format!("Created and switched to {name}"))
+    } else {
+        Outcome::failed(failure_message(&created))
+    })
+}
+
+async fn rebase_onto(
+    git: &mut Git,
+    target: &str,
+    allow_conflicts: bool,
+) -> Result<Outcome, GitError> {
+    let target = target.trim();
+    if target.is_empty() || target.starts_with('-') {
+        return Ok(Outcome::failed("A valid rebase target is required"));
+    }
+    let status = repo_status(git).await?;
+    if let Some(blocked) = blocked_by_operation(&status) {
+        return Ok(blocked);
+    }
+    let dirty = status.working_tree.tracked_changes + status.working_tree.conflicts;
+    if dirty > 0 {
+        return Ok(Outcome::skipped(
+            SkipReason::UncommittedChanges,
+            format!("{} with uncommitted changes", plural(dirty, "file")),
+        ));
+    }
+    let current = status
+        .working_tree
+        .branch
+        .as_deref()
+        .unwrap_or("HEAD")
+        .to_string();
+    let before = git.run_ok(&["rev-parse", "HEAD"]).await?;
+    let rebased = git
+        .run(&[
+            "-c",
+            "rebase.autoStash=false",
+            "-c",
+            "rebase.updateRefs=false",
+            "rebase",
+            "--quiet",
+            target,
+        ])
+        .await?;
+    if !rebased.success() {
+        let git_dir = git.run_ok(&["rev-parse", "--absolute-git-dir"]).await?;
+        if detect_operation(git_dir.trim().as_ref()) == Some(InProgressOperation::Rebase) {
+            if !allow_conflicts {
+                git.run(&["rebase", "--abort"]).await?;
+                return Ok(Outcome::failed(format!(
+                    "Rebasing onto {target} hit conflicts and was aborted; nothing changed"
+                )));
+            }
+            return Ok(Outcome::failed(format!(
+                "Rebasing {current} onto {target} hit conflicts; resolve them or abort"
+            )));
+        }
+        return Ok(Outcome::failed(failure_message(&rebased)));
+    }
+    let after = git.run_ok(&["rev-parse", "HEAD"]).await?;
+    if before.trim() == after.trim() {
+        Ok(Outcome::succeeded(format!(
+            "{current} is already up to date with {target}"
+        )))
+    } else {
+        Ok(Outcome::succeeded(format!(
+            "Rebased {current} onto {target}"
+        )))
+    }
+}
+
+async fn merge_branch(
+    git: &mut Git,
+    target: &str,
+    allow_conflicts: bool,
+) -> Result<Outcome, GitError> {
+    let target = target.trim();
+    if target.is_empty() || target.starts_with('-') {
+        return Ok(Outcome::failed("A valid merge target is required"));
+    }
+    let status = repo_status(git).await?;
+    if let Some(blocked) = blocked_by_operation(&status) {
+        return Ok(blocked);
+    }
+    let dirty = status.working_tree.tracked_changes + status.working_tree.conflicts;
+    if dirty > 0 {
+        return Ok(Outcome::skipped(
+            SkipReason::UncommittedChanges,
+            format!("{} with uncommitted changes", plural(dirty, "file")),
+        ));
+    }
+    let current = status
+        .working_tree
+        .branch
+        .as_deref()
+        .unwrap_or("HEAD")
+        .to_string();
+    let before = git.run_ok(&["rev-parse", "HEAD"]).await?;
+    let merged = git.run(&["merge", "--no-edit", target]).await?;
+    if !merged.success() {
+        let git_dir = git.run_ok(&["rev-parse", "--absolute-git-dir"]).await?;
+        if detect_operation(git_dir.trim().as_ref()) == Some(InProgressOperation::Merge) {
+            if !allow_conflicts {
+                git.run(&["merge", "--abort"]).await?;
+                return Ok(Outcome::failed(format!(
+                    "Merging {target} hit conflicts and was aborted; nothing changed"
+                )));
+            }
+            return Ok(Outcome::failed(format!(
+                "Merging {target} into {current} hit conflicts; resolve them or abort"
+            )));
+        }
+        return Ok(Outcome::failed(failure_message(&merged)));
+    }
+    let after = git.run_ok(&["rev-parse", "HEAD"]).await?;
+    if before.trim() == after.trim() {
+        Ok(Outcome::succeeded(format!(
+            "{current} is already up to date with {target}"
+        )))
+    } else {
+        Ok(Outcome::succeeded(format!(
+            "Merged {target} into {current}"
+        )))
+    }
+}
+
+async fn abort_operation(git: &mut Git) -> Result<Outcome, GitError> {
+    let status = repo_status(git).await?;
+    let Some(operation) = status.operation else {
+        return Ok(Outcome::succeeded("No operation in progress"));
+    };
+    let args: &[&str] = match operation {
+        InProgressOperation::Rebase => &["rebase", "--abort"],
+        InProgressOperation::Merge => &["merge", "--abort"],
+        InProgressOperation::CherryPick => &["cherry-pick", "--abort"],
+        InProgressOperation::Revert => &["revert", "--abort"],
+        InProgressOperation::Bisect => &["bisect", "reset"],
+    };
+    let aborted = git.run(args).await?;
+    Ok(if aborted.success() {
+        Outcome::succeeded(format!("Aborted {}", operation.describe()))
+    } else {
+        Outcome::failed(failure_message(&aborted))
+    })
+}
+
+async fn continue_operation(git: &mut Git) -> Result<Outcome, GitError> {
+    let status = repo_status(git).await?;
+    let Some(operation) = status.operation else {
+        return Ok(Outcome::succeeded("No operation in progress"));
+    };
+    if status.working_tree.conflicts > 0 {
+        return Ok(Outcome::failed(format!(
+            "Resolve and mark {} before continuing",
+            plural(status.working_tree.conflicts, "conflicted file")
+        )));
+    }
+    let args: &[&str] = match operation {
+        InProgressOperation::Rebase => &["-c", "core.editor=:", "rebase", "--continue"],
+        InProgressOperation::Merge => &["-c", "core.editor=:", "merge", "--continue"],
+        InProgressOperation::CherryPick => &["-c", "core.editor=:", "cherry-pick", "--continue"],
+        InProgressOperation::Revert => &["-c", "core.editor=:", "revert", "--continue"],
+        InProgressOperation::Bisect => {
+            return Ok(Outcome::failed("Use Abort to reset a bisect"));
+        }
+    };
+    let continued = git.run(args).await?;
+    Ok(if continued.success() {
+        Outcome::succeeded(format!("Continued {}", operation.describe()))
+    } else {
+        Outcome::failed(failure_message(&continued))
+    })
+}
+
+async fn skip_operation(git: &mut Git) -> Result<Outcome, GitError> {
+    let status = repo_status(git).await?;
+    let Some(operation) = status.operation else {
+        return Ok(Outcome::succeeded("No operation in progress"));
+    };
+    let args: &[&str] = match operation {
+        InProgressOperation::Rebase => &["rebase", "--skip"],
+        InProgressOperation::CherryPick => &["cherry-pick", "--skip"],
+        InProgressOperation::Revert => &["revert", "--skip"],
+        _ => {
+            return Ok(Outcome::failed(format!(
+                "Cannot skip {}",
+                operation.describe()
+            )));
+        }
+    };
+    let skipped = git.run(args).await?;
+    Ok(if skipped.success() {
+        Outcome::succeeded(format!("Skipped commit in {}", operation.describe()))
+    } else {
+        Outcome::failed(failure_message(&skipped))
+    })
+}
+
+async fn stash(
+    git: &mut Git,
+    message: Option<&str>,
+    include_untracked: bool,
+) -> Result<Outcome, GitError> {
+    let status = repo_status(git).await?;
+    if let Some(blocked) = blocked_by_operation(&status) {
+        return Ok(blocked);
+    }
+    let count = if include_untracked {
+        status.working_tree.tracked_changes + status.working_tree.untracked
+    } else {
+        status.working_tree.tracked_changes
+    };
+    if count == 0 {
         return Ok(Outcome::succeeded("Nothing to stash"));
     }
-    let stashed = git
-        .run(&["stash", "push", "--message", STASH_MESSAGE])
-        .await?;
+    let label = message
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or(STASH_MESSAGE);
+    let mut args = vec!["stash", "push"];
+    if include_untracked {
+        args.push("--include-untracked");
+    }
+    args.extend(["--message", label]);
+    let stashed = git.run(&args).await?;
     Ok(if stashed.success() {
-        Outcome::succeeded(format!(
-            "Stashed {}",
-            plural(status.working_tree.tracked_changes, "changed file")
-        ))
+        Outcome::succeeded(format!("Stashed {}", plural(count, "changed file")))
     } else {
         Outcome::failed(failure_message(&stashed))
     })
 }
 
-async fn commit(git: &mut Git, message: &str) -> Result<Outcome, GitError> {
+async fn commit(
+    git: &mut Git,
+    message: &str,
+    include_untracked: bool,
+    staged_only: bool,
+) -> Result<Outcome, GitError> {
     let message = message.trim();
     if message.is_empty() {
         return Ok(Outcome::failed("A commit message is required"));
@@ -371,10 +737,27 @@ async fn commit(git: &mut Git, message: &str) -> Result<Outcome, GitError> {
     if let Some(blocked) = blocked_by_operation(&status) {
         return Ok(blocked);
     }
-    if status.working_tree.tracked_changes == 0 {
-        return Ok(Outcome::succeeded("Nothing to commit"));
-    }
-    let committed = git.run(&["commit", "--all", "--message", message]).await?;
+    let committed = if staged_only {
+        let changes = list_changes(git).await?;
+        if !changes.iter().any(|c| c.staged) {
+            return Ok(Outcome::succeeded("Nothing staged to commit"));
+        }
+        git.run(&["commit", "--message", message]).await?
+    } else if include_untracked {
+        if status.working_tree.tracked_changes == 0 && status.working_tree.untracked == 0 {
+            return Ok(Outcome::succeeded("Nothing to commit"));
+        }
+        let added = git.run(&["add", "--all"]).await?;
+        if !added.success() {
+            return Ok(Outcome::failed(failure_message(&added)));
+        }
+        git.run(&["commit", "--message", message]).await?
+    } else {
+        if status.working_tree.tracked_changes == 0 {
+            return Ok(Outcome::succeeded("Nothing to commit"));
+        }
+        git.run(&["commit", "--all", "--message", message]).await?
+    };
     if !committed.success() {
         return Ok(Outcome::failed(failure_message(&committed)));
     }
@@ -535,7 +918,16 @@ mod tests {
             .unwrap();
         assert!(!merge.success());
 
-        for action in [Action::CheckoutDefault, Action::Pull, Action::Stash] {
+        for action in [
+            Action::CheckoutDefault,
+            Action::Pull {
+                strategy: PullStrategy::FastForwardOnly,
+            },
+            Action::Stash {
+                message: None,
+                include_untracked: false,
+            },
+        ] {
             assert!(matches!(
                 act(&fixture, action).await,
                 Outcome::Skipped {
@@ -553,12 +945,15 @@ mod tests {
         fixture.commit(&fixture.seed, "b.txt", "b", "b");
         fixture.git(&fixture.seed, &["push", "--quiet"]);
 
+        let pull_ff = || Action::Pull {
+            strategy: PullStrategy::FastForwardOnly,
+        };
         assert_eq!(
-            act(&fixture, Action::Pull).await,
+            act(&fixture, pull_ff()).await,
             Outcome::succeeded("Fast-forwarded main by 2 commits")
         );
         assert_eq!(
-            act(&fixture, Action::Pull).await,
+            act(&fixture, pull_ff()).await,
             Outcome::succeeded("Already up to date")
         );
     }
@@ -573,7 +968,13 @@ mod tests {
         let before = fixture.git(&fixture.work, &["rev-parse", "HEAD"]);
 
         assert!(matches!(
-            act(&fixture, Action::Pull).await,
+            act(
+                &fixture,
+                Action::Pull {
+                    strategy: PullStrategy::FastForwardOnly,
+                }
+            )
+            .await,
             Outcome::Failed { message, .. } if message.contains("diverged")
         ));
         assert_eq!(fixture.git(&fixture.work, &["rev-parse", "HEAD"]), before);
@@ -584,7 +985,13 @@ mod tests {
         let fixture = Fixture::new();
         fixture.git(&fixture.work, &["switch", "-c", "local-only"]);
         assert_eq!(
-            act(&fixture, Action::Pull).await,
+            act(
+                &fixture,
+                Action::Pull {
+                    strategy: PullStrategy::FastForwardOnly,
+                }
+            )
+            .await,
             Outcome::skipped(SkipReason::NoUpstream, "local-only has no upstream branch")
         );
     }
@@ -594,7 +1001,13 @@ mod tests {
         let fixture = Fixture::new();
         fixture.git(&fixture.work, &["switch", "--detach"]);
         assert!(matches!(
-            act(&fixture, Action::Pull).await,
+            act(
+                &fixture,
+                Action::Pull {
+                    strategy: PullStrategy::FastForwardOnly,
+                }
+            )
+            .await,
             Outcome::Skipped {
                 reason: SkipReason::DetachedHead,
                 ..
@@ -609,7 +1022,14 @@ mod tests {
         fs::write(fixture.work.join(".env"), "SECRET=1").unwrap();
 
         assert_eq!(
-            act(&fixture, Action::Stash).await,
+            act(
+                &fixture,
+                Action::Stash {
+                    message: None,
+                    include_untracked: false,
+                }
+            )
+            .await,
             Outcome::succeeded("Stashed 1 changed file")
         );
         assert_eq!(
@@ -623,8 +1043,39 @@ mod tests {
                 .contains(STASH_MESSAGE)
         );
         assert_eq!(
-            act(&fixture, Action::Stash).await,
+            act(
+                &fixture,
+                Action::Stash {
+                    message: None,
+                    include_untracked: false,
+                }
+            )
+            .await,
             Outcome::succeeded("Nothing to stash")
+        );
+    }
+
+    #[tokio::test]
+    async fn stash_supports_custom_message_and_untracked_files() {
+        let fixture = Fixture::new();
+        fs::write(fixture.work.join("notes.txt"), "draft\n").unwrap();
+
+        assert_eq!(
+            act(
+                &fixture,
+                Action::Stash {
+                    message: Some("save draft".into()),
+                    include_untracked: true,
+                }
+            )
+            .await,
+            Outcome::succeeded("Stashed 1 changed file")
+        );
+        assert!(!fixture.work.join("notes.txt").exists());
+        assert!(
+            fixture
+                .git(&fixture.work, &["stash", "list"])
+                .contains("save draft")
         );
     }
 
@@ -638,6 +1089,8 @@ mod tests {
             &fixture,
             Action::Commit {
                 message: " WIP \n".into(),
+                include_untracked: false,
+                staged_only: false,
             },
         )
         .await;
@@ -655,6 +1108,199 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn commit_can_include_untracked_files() {
+        let fixture = Fixture::new();
+        fs::write(fixture.work.join("new.txt"), "brand new\n").unwrap();
+
+        let outcome = act(
+            &fixture,
+            Action::Commit {
+                message: "add new file".into(),
+                include_untracked: true,
+                staged_only: false,
+            },
+        )
+        .await;
+        assert!(
+            matches!(outcome, Outcome::Succeeded { ref message } if message.starts_with("Committed "))
+        );
+        assert_eq!(fixture.git(&fixture.work, &["status", "--porcelain"]), "");
+    }
+
+    #[tokio::test]
+    async fn commit_staged_only_commits_only_staged_changes() {
+        let fixture = Fixture::new();
+        fs::write(fixture.work.join("README.md"), "dirty\n").unwrap();
+        fs::write(fixture.work.join("staged.txt"), "staged\n").unwrap();
+        fixture.git(&fixture.work, &["add", "staged.txt"]);
+
+        let outcome = act(
+            &fixture,
+            Action::Commit {
+                message: "staged only".into(),
+                include_untracked: false,
+                staged_only: true,
+            },
+        )
+        .await;
+        assert!(
+            matches!(outcome, Outcome::Succeeded { ref message } if message.starts_with("Committed "))
+        );
+        assert_eq!(
+            fixture.git(&fixture.work, &["status", "--porcelain"]),
+            "M README.md"
+        );
+    }
+
+    #[tokio::test]
+    async fn push_branch_pushes_and_sets_upstream_for_new_branch() {
+        let fixture = Fixture::new();
+        fixture.git(&fixture.work, &["switch", "-c", "feature"]);
+        fixture.commit(&fixture.work, "f.txt", "f", "feature commit");
+
+        assert_eq!(
+            act(
+                &fixture,
+                Action::PushBranch {
+                    branch: None,
+                    set_upstream: false,
+                }
+            )
+            .await,
+            Outcome::skipped(SkipReason::NoUpstream, "feature has no upstream branch")
+        );
+
+        assert_eq!(
+            act(
+                &fixture,
+                Action::PushBranch {
+                    branch: None,
+                    set_upstream: true,
+                }
+            )
+            .await,
+            Outcome::succeeded("Pushed feature to origin and set upstream")
+        );
+        assert_eq!(
+            fixture.git(
+                &fixture.work,
+                &["rev-parse", "--abbrev-ref", "feature@{upstream}"]
+            ),
+            "origin/feature"
+        );
+    }
+
+    #[tokio::test]
+    async fn creates_and_switches_branches() {
+        let fixture = Fixture::new();
+        assert_eq!(
+            act(
+                &fixture,
+                Action::CreateBranch {
+                    name: "topic".into(),
+                    from: None,
+                }
+            )
+            .await,
+            Outcome::succeeded("Created and switched to topic")
+        );
+        assert_eq!(current_branch(&fixture), "topic");
+
+        assert_eq!(
+            act(
+                &fixture,
+                Action::SwitchBranch {
+                    branch: "main".into(),
+                }
+            )
+            .await,
+            Outcome::succeeded("Switched to main")
+        );
+        assert_eq!(current_branch(&fixture), "main");
+    }
+
+    #[tokio::test]
+    async fn rebases_and_merges_feature_branch_and_aborts_conflicts() {
+        let fixture = Fixture::new();
+        fixture.git(&fixture.work, &["switch", "-c", "feature"]);
+        fixture.commit(&fixture.work, "feat.txt", "f\n", "feature commit");
+        fixture.git(&fixture.work, &["switch", "main"]);
+        fixture.commit(&fixture.work, "main.txt", "m\n", "main commit");
+        fixture.git(&fixture.work, &["switch", "feature"]);
+
+        assert_eq!(
+            act(
+                &fixture,
+                Action::RebaseOnto {
+                    target: "main".into(),
+                    allow_conflicts: false,
+                }
+            )
+            .await,
+            Outcome::succeeded("Rebased feature onto main")
+        );
+        assert!(fixture.work.join("main.txt").exists());
+
+        fixture.git(&fixture.work, &["switch", "main"]);
+        fixture.commit(&fixture.work, "README.md", "main edit\n", "main edit");
+        fixture.git(&fixture.work, &["switch", "feature"]);
+        fixture.commit(&fixture.work, "README.md", "feature edit\n", "feature edit");
+
+        assert!(matches!(
+            act(
+                &fixture,
+                Action::MergeBranch {
+                    target: "main".into(),
+                    allow_conflicts: true,
+                }
+            )
+            .await,
+            Outcome::Failed { message, .. } if message.contains("hit conflicts")
+        ));
+        assert_eq!(
+            summarize(&mut Git::new(&fixture.work))
+                .await
+                .unwrap()
+                .status
+                .operation,
+            Some(InProgressOperation::Merge)
+        );
+        assert_eq!(
+            act(&fixture, Action::AbortOperation).await,
+            Outcome::succeeded("Aborted a merge")
+        );
+        assert_eq!(
+            summarize(&mut Git::new(&fixture.work))
+                .await
+                .unwrap()
+                .status
+                .operation,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn pulls_diverged_branch_with_rebase_or_merge() {
+        let fixture = Fixture::new();
+        fixture.commit(&fixture.seed, "upstream.txt", "u\n", "upstream");
+        fixture.git(&fixture.seed, &["push", "--quiet"]);
+        fixture.commit(&fixture.work, "local.txt", "l\n", "local");
+
+        assert_eq!(
+            act(
+                &fixture,
+                Action::Pull {
+                    strategy: PullStrategy::Rebase,
+                }
+            )
+            .await,
+            Outcome::succeeded("Rebased main onto upstream")
+        );
+        assert!(fixture.work.join("upstream.txt").exists());
+        assert!(fixture.work.join("local.txt").exists());
+    }
+
+    #[tokio::test]
     async fn commit_requires_a_message() {
         let fixture = Fixture::new();
         fs::write(fixture.work.join("README.md"), "dirty\n").unwrap();
@@ -662,7 +1308,9 @@ mod tests {
             act(
                 &fixture,
                 Action::Commit {
-                    message: "  ".into()
+                    message: "  ".into(),
+                    include_untracked: false,
+                    staged_only: false,
                 }
             )
             .await,
@@ -673,7 +1321,13 @@ mod tests {
     #[tokio::test]
     async fn results_include_the_commands_that_ran() {
         let fixture = Fixture::new();
-        let result = run_action(Git::new(&fixture.work), &Action::Pull).await;
+        let result = run_action(
+            Git::new(&fixture.work),
+            &Action::Pull {
+                strategy: PullStrategy::FastForwardOnly,
+            },
+        )
+        .await;
         assert!(
             result
                 .commands
@@ -737,7 +1391,9 @@ mod tests {
         assert_eq!(
             action,
             Action::Commit {
-                message: "m".into()
+                message: "m".into(),
+                include_untracked: false,
+                staged_only: false,
             }
         );
         let action: Action = serde_json::from_str(r#"{"type":"checkoutDefault"}"#).unwrap();

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::{Outcome, SkipReason, blocked_by_operation, plural};
 use crate::branches::UPSTREAM_REMOTE;
+use crate::cleanup::{CleanupResult, ItemOutcome};
 use crate::git::{Git, GitError, failure_message};
 use crate::status::{InProgressOperation, primary_remote, remote_default_branch, repo_status};
 
@@ -215,6 +216,106 @@ pub async fn push(git: &mut Git, plan: &PushPlan) -> Result<Outcome, GitError> {
     } else {
         message
     }))
+}
+
+pub async fn push_branch(
+    git: &mut Git,
+    branch: Option<&str>,
+    set_upstream: bool,
+) -> Result<Outcome, GitError> {
+    let status = repo_status(git).await?;
+    if let Some(blocked) = blocked_by_operation(&status) {
+        return Ok(blocked);
+    }
+    let branch = match branch {
+        Some(b) => {
+            if b.starts_with('-') {
+                return Ok(Outcome::failed("Invalid branch name"));
+            }
+            let local_ref = format!("refs/heads/{b}");
+            if !git
+                .succeeds(&["show-ref", "--verify", "--quiet", &local_ref])
+                .await?
+            {
+                return Ok(Outcome::skipped(
+                    SkipReason::NotFound,
+                    format!("Branch {b} does not exist"),
+                ));
+            }
+            b.to_string()
+        }
+        None => match status.working_tree.branch {
+            Some(b) => b,
+            None => {
+                return Ok(Outcome::skipped(
+                    SkipReason::DetachedHead,
+                    "HEAD is detached",
+                ));
+            }
+        },
+    };
+
+    let config_key = format!("branch.{branch}.remote");
+    let configured = git.run(&["config", "--get", &config_key]).await?;
+    let existing_remote = configured
+        .success()
+        .then(|| configured.stdout.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let (remote, needs_upstream) = match existing_remote {
+        Some(remote) => (remote, false),
+        None if set_upstream => match primary_remote(git).await? {
+            Some(remote) => (remote, true),
+            None => {
+                return Ok(Outcome::skipped(
+                    SkipReason::NoRemote,
+                    "Repository has no remotes",
+                ));
+            }
+        },
+        None => {
+            return Ok(Outcome::skipped(
+                SkipReason::NoUpstream,
+                format!("{branch} has no upstream branch"),
+            ));
+        }
+    };
+
+    if remote.starts_with('-') {
+        return Ok(Outcome::failed("Invalid remote name"));
+    }
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    let mut args = vec!["push", "--quiet"];
+    if needs_upstream {
+        args.push("--set-upstream");
+    }
+    args.extend([remote.as_str(), refspec.as_str()]);
+
+    let pushed = git.run(&args).await?;
+    Ok(if pushed.success() {
+        Outcome::succeeded(if needs_upstream {
+            format!("Pushed {branch} to {remote} and set upstream")
+        } else {
+            format!("Pushed {branch} to {remote}")
+        })
+    } else {
+        Outcome::failed(failure_message(&pushed))
+    })
+}
+
+pub async fn push_branches(mut git: Git, branches: &[String]) -> Result<CleanupResult, GitError> {
+    let mut items = Vec::with_capacity(branches.len());
+    for branch in branches {
+        let outcome = push_branch(&mut git, Some(branch), true).await?;
+        items.push(ItemOutcome {
+            item: branch.clone(),
+            outcome,
+        });
+    }
+    Ok(CleanupResult {
+        items,
+        commands: git.into_log(),
+    })
 }
 
 #[cfg(test)]

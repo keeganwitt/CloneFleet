@@ -15,12 +15,17 @@ import type {
   CleanupResult,
   CloneActivity,
   CloneReview,
+  ConflictFile,
   FileChange,
   FileDiff,
+  RebaseCommit,
+  RebasePlanEntry,
   RemoteCheck,
   RemoteInfo,
   RepoHealth,
   RepoSummary,
+  StashEntry,
+  SubmoduleInfo,
   UnpushedReport,
   WorkspaceView,
 } from "./types";
@@ -48,6 +53,16 @@ export const api = {
     invoke<ActionResult>("run_action", { path, action, runId: runId ?? null }),
   cancelRun: (runId: number) => invoke<void>("cancel_run", { runId }),
   listChanges: (path: string) => invoke<FileChange[]>("list_changes", { path }),
+  stageFiles: (path: string, files: string[]) =>
+    invoke<ActionResult>("stage_files", { path, files }),
+  unstageFiles: (path: string, files: string[]) =>
+    invoke<ActionResult>("unstage_files", { path, files }),
+  stageAll: (path: string, includeUntracked: boolean) =>
+    invoke<ActionResult>("stage_all", { path, includeUntracked }),
+  discardChanges: (path: string, files: string[]) =>
+    invoke<ActionResult>("discard_changes", { path, files }),
+  pushBranches: (path: string, branches: string[]) =>
+    invoke<CleanupResult>("push_branches", { path, branches }),
   analyzeBranches: (path: string, fetch: boolean) =>
     invoke<BranchReport>("analyze_branches", { path, fetch }),
   deleteBranches: (path: string, branches: string[], allowUnmerged: boolean) =>
@@ -70,6 +85,12 @@ export const api = {
     invoke<UnpushedReport>("analyze_unpushed", { path, fetch }),
   dropStashes: (path: string, stashes: string[]) =>
     invoke<CleanupResult>("drop_stashes", { path, stashes }),
+  listStashes: (path: string) => invoke<StashEntry[]>("list_stashes", { path }),
+  stashDiff: (path: string, sha: string) => invoke<FileDiff[]>("stash_diff", { path, sha }),
+  stashApply: (path: string, sha: string, pop: boolean) =>
+    invoke<ActionResult>("stash_apply", { path, sha, pop }),
+  stashBranch: (path: string, sha: string, branch: string) =>
+    invoke<ActionResult>("stash_branch", { path, sha, branch }),
   listBranchNames: (path: string) => invoke<string[]>("list_branch_names", { path }),
   getBranchSettings: (path: string) => invoke<BranchSettings>("get_branch_settings", { path }),
   setBranchSettings: (path: string, settings: BranchSettings) =>
@@ -85,6 +106,17 @@ export const api = {
     invoke<BranchDiff>("branch_diff", { path, branch, base: base ?? null }),
   workingFileDiff: (path: string, file: string, untracked: boolean) =>
     invoke<FileDiff>("working_file_diff", { path, file, untracked }),
+  readConflict: (path: string, file: string) =>
+    invoke<ConflictFile>("read_conflict", { path, file }),
+  resolveConflict: (path: string, file: string, content: string, markResolved: boolean) =>
+    invoke<ActionResult>("resolve_conflict", { path, file, content, markResolved }),
+  resolveConflictSide: (path: string, file: string, side: "ours" | "theirs") =>
+    invoke<ActionResult>("resolve_conflict_side", { path, file, side }),
+  listRebaseCommits: (path: string, onto: string) =>
+    invoke<RebaseCommit[]>("list_rebase_commits", { path, onto }),
+  runInteractiveRebase: (path: string, onto: string, entries: RebasePlanEntry[]) =>
+    invoke<ActionResult>("run_interactive_rebase", { path, onto, entries }),
+  listSubmodules: (path: string) => invoke<SubmoduleInfo[]>("list_submodules", { path }),
   saveTextFile: async (defaultName: string, contents: string): Promise<boolean> => {
     const path = await save({ defaultPath: defaultName });
     if (!path) return false;
