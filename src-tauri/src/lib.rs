@@ -681,11 +681,9 @@ async fn read_conflict(
     file: String,
     state: State<'_, AppState>,
 ) -> Result<ConflictFile, String> {
-    state.ensure_known(&path)?;
+    let mut git = state.git(&path)?;
     let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
-    tokio::task::spawn_blocking(move || conflicts::read_conflict(&path, &file))
-        .await
-        .map_err(|e| e.to_string())?
+    conflicts::read_conflict(&mut git, &file).await
 }
 
 #[tauri::command]

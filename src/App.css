@@ -1668,102 +1668,122 @@ select {
   overflow: auto;
   display: flex;
   flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.conflict-footer {
+  flex: none;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
 .conflict-full-editor {
   flex: 1 1 auto;
   min-height: 360px;
   resize: none;
+  border: 0;
 }
-.conflict-3way {
+.jb-merge {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  flex: 1 1 auto;
 }
-.conflict-3way-header {
+.jb-merge-header,
+.jb-merge-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr) 48px minmax(0, 1fr);
+  align-items: stretch;
+}
+.jb-merge-header {
   position: sticky;
   top: 0;
   z-index: 1;
   background: var(--background);
-  padding: 2px 0;
-}
-.conflict-3way-header,
-.conflict-hunk {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 10px;
-}
-.conflict-col-title {
+  border-bottom: 1px solid var(--border);
   font-size: 12px;
   font-weight: 600;
-  padding: 4px 8px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
 }
-.conflict-ours-title {
-  background: rgba(59, 130, 246, 0.12);
-}
-.conflict-result-title {
-  background: rgba(34, 197, 94, 0.12);
-}
-.conflict-theirs-title {
-  background: rgba(168, 85, 247, 0.12);
-}
-.conflict-context {
-  margin: 0;
+.jb-col-head {
   padding: 6px 10px;
-  font-size: 12px;
-  opacity: 0.78;
-  overflow-x: auto;
-  border-left: 2px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.conflict-hunk {
-  padding: 6px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
+.jb-gutter-head {
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
 }
-.conflict-hunk-unresolved {
-  border-color: rgba(234, 179, 8, 0.65);
-  background: rgba(234, 179, 8, 0.05);
+.jb-merge-row {
+  border-bottom: 1px solid transparent;
 }
-.conflict-hunk-resolved {
-  border-color: rgba(34, 197, 94, 0.45);
+.jb-conflict-row {
+  background: rgba(239, 68, 68, 0.1);
 }
-.conflict-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+.jb-resolved-row {
+  background: rgba(34, 197, 94, 0.06);
 }
-.conflict-pane-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
+.jb-word-diff {
+  background: rgba(239, 68, 68, 0.24);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
 }
-.conflict-pane pre {
+.jb-code {
   margin: 0;
-  padding: 6px 8px;
+  padding: 4px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
-  overflow-x: auto;
-  border-radius: 4px;
-  border: 1px solid var(--border);
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-x: auto;
 }
-.conflict-ours pre {
-  background: rgba(59, 130, 246, 0.08);
+.jb-gutter {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px 2px;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
 }
-.conflict-theirs pre {
-  background: rgba(168, 85, 247, 0.08);
+.jb-gutter-btn {
+  padding: 0 4px;
+  min-width: 18px;
+  height: 20px;
+  line-height: 18px;
+  font-size: 13px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 3px;
 }
-.conflict-pane textarea,
+.jb-gutter-btn:hover {
+  background: var(--selected);
+}
+.jb-result-input {
+  width: 100%;
+  margin: 0;
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+  outline: none;
+}
+.jb-result-input:focus {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
 .conflict-full-editor,
 .rebase-message {
   width: 100%;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border-radius: 4px;
   border: 1px solid var(--border);
   background: transparent;

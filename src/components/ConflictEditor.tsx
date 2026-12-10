@@ -3,9 +3,131 @@ import { recordAction } from "../activityLog";
 import { api } from "../api";
 import type { ConflictFile, ConflictSegment, Outcome } from "../types";
 
-type HunkResolution =
-  | { state: "unresolved" }
-  | { state: "ours" | "theirs" | "bothLR" | "bothRL" | "custom"; text: string };
+export interface HunkState {
+  resolved: boolean;
+  leftDone: boolean;
+  rightDone: boolean;
+  text: string;
+}
+
+export type WhitespaceMode = "none" | "trim" | "ignore";
+export type HighlightMode = "words" | "lines";
+
+export interface DiffSpan {
+  text: string;
+  changed: boolean;
+}
+
+const MAX_DIFF_TOKENS = 500;
+
+function tokenize(text: string): string[] {
+  return text.match(/\r?\n|[ \t]+|\w+|[^\s\w]+/g) ?? [];
+}
+
+function isIgnorableToken(
+  token: string,
+  index: number,
+  tokens: string[],
+  mode: WhitespaceMode,
+): boolean {
+  if (mode === "none") return false;
+  if (!/^[ \t]+$/.test(token)) return false;
+  if (mode === "ignore") return true;
+  const atLineStart = index === 0 || /\n$/.test(tokens[index - 1]);
+  const atLineEnd = index === tokens.length - 1 || /^\r?\n/.test(tokens[index + 1]);
+  return atLineStart || atLineEnd;
+}
+
+export function diffWords(text: string, reference: string, whitespace: WhitespaceMode): DiffSpan[] {
+  const aTokens = tokenize(text);
+  const bTokens = tokenize(reference);
+  const aIdx: number[] = [];
+  const aVals: string[] = [];
+  for (let i = 0; i < aTokens.length; i++) {
+    if (!isIgnorableToken(aTokens[i], i, aTokens, whitespace)) {
+      aIdx.push(i);
+      aVals.push(aTokens[i]);
+    }
+  }
+  const bVals: string[] = [];
+  for (let i = 0; i < bTokens.length; i++) {
+    if (!isIgnorableToken(bTokens[i], i, bTokens, whitespace)) {
+      bVals.push(bTokens[i]);
+    }
+  }
+
+  if (aVals.length > MAX_DIFF_TOKENS || bVals.length > MAX_DIFF_TOKENS) {
+    return [{ text, changed: aVals.join("") !== bVals.join("") }];
+  }
+
+  const m = aVals.length;
+  const n = bVals.length;
+  const dp: Uint16Array[] = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] =
+        aVals[i] === bVals[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  const matched = new Set<number>();
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (aVals[i] === bVals[j]) {
+      matched.add(aIdx[i]);
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+
+  const spans: DiffSpan[] = [];
+  for (let k = 0; k < aTokens.length; k++) {
+    const ignorable = isIgnorableToken(aTokens[k], k, aTokens, whitespace);
+    const changed = !ignorable && !matched.has(k);
+    const prev = spans[spans.length - 1];
+    if (prev && prev.changed === changed) {
+      prev.text += aTokens[k];
+    } else {
+      spans.push({ text: aTokens[k], changed });
+    }
+  }
+  return spans;
+}
+
+function HighlightedCode({
+  text,
+  reference,
+  highlight,
+  whitespace,
+}: {
+  text: string;
+  reference: string;
+  highlight: HighlightMode;
+  whitespace: WhitespaceMode;
+}) {
+  if (highlight === "lines") {
+    return <pre className="jb-code jb-side-code">{text}</pre>;
+  }
+  const spans = diffWords(text, reference, whitespace);
+  return (
+    <pre className="jb-code jb-side-code">
+      {spans.map((span, idx) =>
+        span.changed ? (
+          <mark key={idx} className="jb-word-diff">
+            {span.text}
+          </mark>
+        ) : (
+          <span key={idx}>{span.text}</span>
+        ),
+      )}
+    </pre>
+  );
+}
 
 interface Props {
   path: string;
@@ -25,14 +147,14 @@ function unresolvedRaw(segment: Extract<ConflictSegment, { kind: "conflict" }>):
 
 export function assembleContent(
   segments: ConflictSegment[],
-  resolutions: Record<number, HunkResolution>,
+  states: Record<number, HunkState>,
 ): string {
   return segments
     .map((segment) => {
       if (segment.kind === "context") return segment.text;
-      const res = resolutions[segment.id];
-      if (!res || res.state === "unresolved") return unresolvedRaw(segment);
-      return res.text;
+      const state = states[segment.id];
+      if (!state || !state.resolved) return unresolvedRaw(segment);
+      return state.text;
     })
     .join("");
 }
@@ -41,21 +163,19 @@ export function hasConflictMarkers(content: string): boolean {
   return /^(<{7}|={7}|>{7})/m.test(content);
 }
 
-function resolutionLabel(res: HunkResolution | undefined): string {
-  switch (res?.state) {
-    case "ours":
-      return "Yours";
-    case "theirs":
-      return "Theirs";
-    case "bothLR":
-      return "Both (L+R)";
-    case "bothRL":
-      return "Both (R+L)";
-    case "custom":
-      return "Edited";
-    default:
-      return "Unresolved";
+function initialStates(segments: ConflictSegment[]): Record<number, HunkState> {
+  const map: Record<number, HunkState> = {};
+  for (const seg of segments) {
+    if (seg.kind === "conflict") {
+      map[seg.id] = {
+        resolved: false,
+        leftDone: false,
+        rightDone: false,
+        text: seg.base ?? "",
+      };
+    }
   }
+  return map;
 }
 
 export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
@@ -65,7 +185,9 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
     | { status: "error"; error: string }
     | { status: "loaded"; data: ConflictFile }
   >({ status: "loading" });
-  const [resolutions, setResolutions] = useState<Record<number, HunkResolution>>({});
+  const [states, setStates] = useState<Record<number, HunkState>>({});
+  const [whitespace, setWhitespace] = useState<WhitespaceMode>("none");
+  const [highlight, setHighlight] = useState<HighlightMode>("words");
   const [fullMode, setFullMode] = useState(false);
   const [fullText, setFullText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -85,7 +207,7 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
       (data) => {
         if (cancelled) return;
         setLoaded({ status: "loaded", data });
-        setResolutions({});
+        setStates(initialStates(data.segments));
         setFullText(data.raw);
       },
       (error) => !cancelled && setLoaded({ status: "error", error: errorMessage(error) }),
@@ -99,7 +221,7 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
     <dialog
       ref={dialogRef}
       className="conflict-dialog"
-      aria-label={`Conflict editor for ${file}`}
+      aria-label={`Merge revisions for ${file}`}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
@@ -142,46 +264,94 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
   const oursLabel = firstConflict?.oursLabel || "";
   const theirsLabel = firstConflict?.theirsLabel || "";
 
-  const unresolvedCount = conflicts.filter(
-    (c) => !resolutions[c.id] || resolutions[c.id].state === "unresolved",
-  ).length;
+  const unresolvedCount = conflicts.filter((c) => !states[c.id]?.resolved).length;
+  const currentContent = fullMode ? fullText : assembleContent(segments, states);
 
-  const currentContent = fullMode ? fullText : assembleContent(segments, resolutions);
-
-  const setHunk = (id: number, res: HunkResolution) => {
-    setResolutions((prev) => ({ ...prev, [id]: res }));
+  const acceptSide = (
+    seg: Extract<ConflictSegment, { kind: "conflict" }>,
+    side: "left" | "right",
+  ) => {
+    setStates((prev) => {
+      const cur = prev[seg.id] ?? {
+        resolved: false,
+        leftDone: false,
+        rightDone: false,
+        text: seg.base ?? "",
+      };
+      const addition = side === "left" ? seg.ours : seg.theirs;
+      const nextText = cur.resolved ? cur.text + addition : addition;
+      return {
+        ...prev,
+        [seg.id]: {
+          resolved: true,
+          leftDone: cur.leftDone || side === "left",
+          rightDone: cur.rightDone || side === "right",
+          text: nextText,
+        },
+      };
+    });
   };
 
-  const acceptAll = (side: "ours" | "theirs") => {
-    const next: Record<number, HunkResolution> = {};
+  const ignoreSide = (
+    seg: Extract<ConflictSegment, { kind: "conflict" }>,
+    side: "left" | "right",
+  ) => {
+    setStates((prev) => {
+      const cur = prev[seg.id] ?? {
+        resolved: false,
+        leftDone: false,
+        rightDone: false,
+        text: seg.base ?? "",
+      };
+      const leftDone = cur.leftDone || side === "left";
+      const rightDone = cur.rightDone || side === "right";
+      return {
+        ...prev,
+        [seg.id]: {
+          resolved: cur.resolved || (leftDone && rightDone),
+          leftDone,
+          rightDone,
+          text: cur.text,
+        },
+      };
+    });
+  };
+
+  const acceptAll = (side: "left" | "right") => {
+    const next: Record<number, HunkState> = {};
     for (const c of conflicts) {
-      next[c.id] = { state: side, text: side === "ours" ? c.ours : c.theirs };
+      next[c.id] = {
+        resolved: true,
+        leftDone: true,
+        rightDone: true,
+        text: side === "left" ? c.ours : c.theirs,
+      };
     }
-    setResolutions(next);
+    setStates(next);
     if (fullMode) {
       setFullText(assembleContent(segments, next));
     }
   };
 
   const resetAll = () => {
-    setResolutions({});
+    setStates(initialStates(segments));
     setFullText(loaded.data.raw);
   };
 
   const toggleFullMode = () => {
     if (!fullMode) {
-      setFullText(assembleContent(segments, resolutions));
+      setFullText(assembleContent(segments, states));
       setFullMode(true);
     } else {
       setFullMode(false);
     }
   };
 
-  const handleSave = async (markResolved: boolean) => {
+  const handleSave = async (markResolved: boolean, closeAfter = false) => {
     if (markResolved && hasConflictMarkers(currentContent)) {
       const proceed = await api.confirmDestructive(
-        `${file} still contains conflict markers (<<<<<<< / ======= / >>>>>>>).\n\nMark it as resolved anyway?`,
-        "Mark resolved anyway",
+        `${file} still contains conflict markers (<<<<<<< / ======= / >>>>>>>).\n\nApply changes anyway?`,
+        "Apply anyway",
       );
       if (!proceed) return;
     }
@@ -196,8 +366,9 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
         result.commands,
       );
       setFeedback(result.outcome);
-      if (result.outcome.status === "succeeded" && markResolved) {
-        onResolved();
+      if (result.outcome.status === "succeeded") {
+        if (markResolved) onResolved();
+        else if (closeAfter) onClose();
       }
     } catch (error) {
       setFeedback({ status: "failed", message: errorMessage(error) });
@@ -209,44 +380,48 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
   return wrapDialog(
     <div className="conflict-editor">
       <div className="toolbar conflict-header">
-        <code>{file}</code>
-        <span
-          className={unresolvedCount === 0 ? "outcome-succeeded" : "outcome-skipped"}
-          role="status"
-        >
-          {conflictCount === 0
-            ? "No conflict markers found"
-            : unresolvedCount === 0
-              ? "All conflicts resolved"
-              : `${unresolvedCount} of ${conflictCount} conflict${conflictCount === 1 ? "" : "s"} remaining`}
-        </span>
+        <strong>Merge Revisions</strong>
+        <code className="muted">{file}</code>
         <span className="spacer" />
         <div className="conflict-toolbar-actions">
-          {conflictCount > 0 && (
+          {conflictCount > 0 && !fullMode && (
             <>
-              <button disabled={busy} onClick={() => acceptAll("ours")}>
-                Accept all Yours &raquo;
-              </button>
-              <button disabled={busy} onClick={() => acceptAll("theirs")}>
-                &laquo; Accept all Theirs
-              </button>
-              <button disabled={busy} onClick={resetAll}>
-                Reset
-              </button>
+              <select
+                aria-label="Ignore differences"
+                value={whitespace}
+                disabled={busy}
+                onChange={(event) => setWhitespace(event.target.value as WhitespaceMode)}
+              >
+                <option value="none">Ignore: None</option>
+                <option value="trim">Ignore: Trim whitespaces</option>
+                <option value="ignore">Ignore: Whitespaces</option>
+              </select>
+              <select
+                aria-label="Highlight differences"
+                value={highlight}
+                disabled={busy}
+                onChange={(event) => setHighlight(event.target.value as HighlightMode)}
+              >
+                <option value="words">Highlight: Words</option>
+                <option value="lines">Highlight: Lines</option>
+              </select>
             </>
           )}
+          {conflictCount > 0 && (
+            <button disabled={busy} onClick={resetAll}>
+              Reset
+            </button>
+          )}
           <button disabled={busy} onClick={toggleFullMode}>
-            {fullMode ? "3-way hunks" : "Full file"}
+            {fullMode ? "3-way merge" : "Full file"}
           </button>
-          <button disabled={busy} onClick={() => void handleSave(false)}>
-            Save
-          </button>
-          <button className="primary-button" disabled={busy} onClick={() => void handleSave(true)}>
-            Apply &amp; mark resolved
-          </button>
-          <button aria-label={`Close conflict editor for ${file}`} onClick={onClose}>
-            Close
-          </button>
+          <span className={unresolvedCount === 0 ? "outcome-succeeded" : "muted"} role="status">
+            {conflictCount === 0
+              ? "No conflicts"
+              : unresolvedCount === 0
+                ? "All conflicts resolved"
+                : `${unresolvedCount} conflict${unresolvedCount === 1 ? "" : "s"}`}
+          </span>
         </div>
       </div>
 
@@ -269,24 +444,28 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
             }}
           />
         ) : (
-          <div className="conflict-3way">
-            <div className="conflict-3way-header">
-              <div className="conflict-col-title conflict-ours-title">
+          <div className="jb-merge">
+            <div className="jb-merge-header">
+              <div className="jb-col-head">
                 Yours
                 {oursLabel ? (
                   <>
                     {" "}
-                    (<code>{oursLabel}</code>)
+                    <span className="muted">{oursLabel}</span>
                   </>
                 ) : null}
               </div>
-              <div className="conflict-col-title conflict-result-title">Result (editable)</div>
-              <div className="conflict-col-title conflict-theirs-title">
+              <div className="jb-gutter-head" />
+              <div className="jb-col-head">
+                Result <span className="muted">{file}</span>
+              </div>
+              <div className="jb-gutter-head" />
+              <div className="jb-col-head">
                 Theirs
                 {theirsLabel ? (
                   <>
                     {" "}
-                    (<code>{theirsLabel}</code>)
+                    <span className="muted">{theirsLabel}</span>
                   </>
                 ) : null}
               </div>
@@ -295,117 +474,141 @@ export function ConflictEditor({ path, file, onResolved, onClose }: Props) {
             {segments.map((segment, index) => {
               if (segment.kind === "context") {
                 return (
-                  <pre key={`ctx-${index}`} className="conflict-context">
-                    {segment.text}
-                  </pre>
+                  <div key={`ctx-${index}`} className="jb-merge-row jb-context-row">
+                    <pre className="jb-code">{segment.text}</pre>
+                    <div className="jb-gutter" />
+                    <pre className="jb-code">{segment.text}</pre>
+                    <div className="jb-gutter" />
+                    <pre className="jb-code">{segment.text}</pre>
+                  </div>
                 );
               }
-              const res = resolutions[segment.id];
-              const isResolved = res && res.state !== "unresolved";
-              const resultText = isResolved ? res.text : "";
+              const st = states[segment.id] ?? {
+                resolved: false,
+                leftDone: false,
+                rightDone: false,
+                text: segment.base ?? "",
+              };
+              const lineCount = Math.max(
+                1,
+                segment.ours.split("\n").length,
+                segment.theirs.split("\n").length,
+                st.text.split("\n").length,
+              );
               return (
                 <div
                   key={`hunk-${segment.id}`}
-                  className={`conflict-hunk ${isResolved ? "conflict-hunk-resolved" : "conflict-hunk-unresolved"}`}
+                  className={`jb-merge-row ${st.resolved ? "jb-resolved-row" : "jb-conflict-row"}`}
                   aria-label={`Conflict ${segment.id + 1}`}
                 >
-                  <div className="conflict-pane conflict-ours">
-                    <div className="conflict-pane-bar">
-                      <span className="muted">Yours</span>
-                      <button
-                        disabled={busy}
-                        aria-label={`Accept Yours for conflict ${segment.id + 1}`}
-                        onClick={() => setHunk(segment.id, { state: "ours", text: segment.ours })}
-                      >
-                        Accept &raquo;
-                      </button>
-                    </div>
-                    <pre>{segment.ours || "(empty)"}</pre>
-                  </div>
-
-                  <div className="conflict-pane conflict-result">
-                    <div className="conflict-pane-bar">
-                      <span className={isResolved ? "outcome-succeeded" : "outcome-skipped"}>
-                        #{segment.id + 1}: {resolutionLabel(res)}
-                      </span>
-                      <span className="change-actions">
+                  <HighlightedCode
+                    text={segment.ours}
+                    reference={segment.base ?? segment.theirs}
+                    highlight={highlight}
+                    whitespace={whitespace}
+                  />
+                  <div className="jb-gutter">
+                    {!st.leftDone && (
+                      <>
                         <button
+                          className="jb-gutter-btn"
                           disabled={busy}
-                          aria-label={`Accept Both (Yours then Theirs) for conflict ${segment.id + 1}`}
-                          onClick={() =>
-                            setHunk(segment.id, {
-                              state: "bothLR",
-                              text: segment.ours + segment.theirs,
-                            })
-                          }
+                          title="Ignore Left"
+                          aria-label={`Ignore Left for conflict ${segment.id + 1}`}
+                          onClick={() => ignoreSide(segment, "left")}
                         >
-                          Both (L+R)
+                          ×
                         </button>
                         <button
+                          className="jb-gutter-btn"
                           disabled={busy}
-                          aria-label={`Accept Both (Theirs then Yours) for conflict ${segment.id + 1}`}
-                          onClick={() =>
-                            setHunk(segment.id, {
-                              state: "bothRL",
-                              text: segment.theirs + segment.ours,
-                            })
-                          }
+                          title="Accept Left"
+                          aria-label={`Accept Left for conflict ${segment.id + 1}`}
+                          onClick={() => acceptSide(segment, "left")}
                         >
-                          Both (R+L)
+                          »
                         </button>
-                        {isResolved && (
-                          <button
-                            disabled={busy}
-                            aria-label={`Reset conflict ${segment.id + 1}`}
-                            onClick={() => setHunk(segment.id, { state: "unresolved" })}
-                          >
-                            Undo
-                          </button>
-                        )}
-                      </span>
-                    </div>
-                    <textarea
-                      aria-label={`Resolved text for conflict ${segment.id + 1}`}
-                      placeholder="Choose Yours, Theirs, Both, or type a custom resolution…"
-                      value={resultText}
-                      disabled={busy}
-                      rows={Math.max(
-                        3,
-                        Math.min(
-                          14,
-                          Math.max(
-                            segment.ours.split("\n").length,
-                            segment.theirs.split("\n").length,
-                            resultText.split("\n").length,
-                          ),
-                        ),
-                      )}
-                      onChange={(event) =>
-                        setHunk(segment.id, { state: "custom", text: event.target.value })
-                      }
-                    />
+                      </>
+                    )}
                   </div>
-
-                  <div className="conflict-pane conflict-theirs">
-                    <div className="conflict-pane-bar">
-                      <button
-                        disabled={busy}
-                        aria-label={`Accept Theirs for conflict ${segment.id + 1}`}
-                        onClick={() =>
-                          setHunk(segment.id, { state: "theirs", text: segment.theirs })
-                        }
-                      >
-                        &laquo; Accept
-                      </button>
-                      <span className="muted">Theirs</span>
-                    </div>
-                    <pre>{segment.theirs || "(empty)"}</pre>
+                  <textarea
+                    className="jb-result-input"
+                    aria-label={`Result for conflict ${segment.id + 1}`}
+                    value={st.text}
+                    disabled={busy}
+                    rows={Math.min(18, lineCount)}
+                    onChange={(event) =>
+                      setStates((prev) => ({
+                        ...prev,
+                        [segment.id]: {
+                          resolved: true,
+                          leftDone: true,
+                          rightDone: true,
+                          text: event.target.value,
+                        },
+                      }))
+                    }
+                  />
+                  <div className="jb-gutter">
+                    {!st.rightDone && (
+                      <>
+                        <button
+                          className="jb-gutter-btn"
+                          disabled={busy}
+                          title="Accept Right"
+                          aria-label={`Accept Right for conflict ${segment.id + 1}`}
+                          onClick={() => acceptSide(segment, "right")}
+                        >
+                          «
+                        </button>
+                        <button
+                          className="jb-gutter-btn"
+                          disabled={busy}
+                          title="Ignore Right"
+                          aria-label={`Ignore Right for conflict ${segment.id + 1}`}
+                          onClick={() => ignoreSide(segment, "right")}
+                        >
+                          ×
+                        </button>
+                      </>
+                    )}
                   </div>
+                  <HighlightedCode
+                    text={segment.theirs}
+                    reference={segment.base ?? segment.ours}
+                    highlight={highlight}
+                    whitespace={whitespace}
+                  />
                 </div>
               );
             })}
           </div>
         )}
+      </div>
+
+      <div className="toolbar conflict-footer">
+        {conflictCount > 0 && (
+          <div className="conflict-toolbar-actions">
+            <button disabled={busy} onClick={() => acceptAll("left")}>
+              Accept Left
+            </button>
+            <button disabled={busy} onClick={() => acceptAll("right")}>
+              Accept Right
+            </button>
+          </div>
+        )}
+        <span className="spacer" />
+        <div className="conflict-toolbar-actions">
+          <button className="primary-button" disabled={busy} onClick={() => void handleSave(true)}>
+            Apply Changes
+          </button>
+          <button disabled={busy} onClick={() => void handleSave(false, true)}>
+            Save and Close
+          </button>
+          <button aria-label={`Close conflict editor for ${file}`} onClick={onClose}>
+            Cancel
+          </button>
+        </div>
       </div>
     </div>,
   );

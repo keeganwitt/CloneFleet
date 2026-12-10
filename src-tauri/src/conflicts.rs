@@ -204,8 +204,58 @@ pub fn parse_conflicts(raw: &str) -> (Vec<ConflictSegment>, usize) {
     (segments, conflict_count)
 }
 
-pub fn read_conflict(repo: &Path, file: &str) -> Result<ConflictFile, String> {
-    let Some(full_path) = safe_file_path(repo, file) else {
+async fn load_diff3_bases(git: &mut Git, file: &str) -> Option<Vec<Option<String>>> {
+    let base_ref = format!(":1:{file}");
+    let ours_ref = format!(":2:{file}");
+    let theirs_ref = format!(":3:{file}");
+    let base = git.run(&["show", &base_ref]).await.ok()?;
+    let ours = git.run(&["show", &ours_ref]).await.ok()?;
+    let theirs = git.run(&["show", &theirs_ref]).await.ok()?;
+    if !base.success() || !ours.success() || !theirs.success() {
+        return None;
+    }
+
+    let git_dir = git
+        .run_ok(&["rev-parse", "--absolute-git-dir"])
+        .await
+        .ok()?;
+    let tmp_dir = Path::new(git_dir.trim()).join("clonefleet-diff3");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).ok()?;
+    let ours_path = tmp_dir.join("ours");
+    let base_path = tmp_dir.join("base");
+    let theirs_path = tmp_dir.join("theirs");
+    fs::write(&ours_path, &ours.stdout).ok()?;
+    fs::write(&base_path, &base.stdout).ok()?;
+    fs::write(&theirs_path, &theirs.stdout).ok()?;
+
+    let merged = git
+        .run(&[
+            "merge-file",
+            "--diff3",
+            "-p",
+            ours_path.to_str()?,
+            base_path.to_str()?,
+            theirs_path.to_str()?,
+        ])
+        .await
+        .ok();
+    let _ = fs::remove_dir_all(&tmp_dir);
+
+    let output = merged?.stdout;
+    let (segments, _) = parse_conflicts(&output);
+    let bases = segments
+        .into_iter()
+        .filter_map(|seg| match seg {
+            ConflictSegment::Conflict { base, .. } => Some(base),
+            ConflictSegment::Context { .. } => None,
+        })
+        .collect();
+    Some(bases)
+}
+
+pub async fn read_conflict(git: &mut Git, file: &str) -> Result<ConflictFile, String> {
+    let Some(full_path) = safe_file_path(git.repo(), file) else {
         return Err(format!("Invalid file path: {file}"));
     };
     let meta = fs::metadata(&full_path).map_err(|e| format!("Could not read {file}: {e}"))?;
@@ -218,7 +268,25 @@ pub fn read_conflict(repo: &Path, file: &str) -> Result<ConflictFile, String> {
     let bytes = fs::read(&full_path).map_err(|e| format!("Could not read {file}: {e}"))?;
     let raw = String::from_utf8(bytes)
         .map_err(|_| format!("{file} is not valid UTF-8 text; open it in an external editor"))?;
-    let (segments, conflict_count) = parse_conflicts(&raw);
+    let (mut segments, conflict_count) = parse_conflicts(&raw);
+
+    let needs_base = segments
+        .iter()
+        .any(|s| matches!(s, ConflictSegment::Conflict { base: None, .. }));
+    if needs_base && let Some(bases) = load_diff3_bases(git, file).await {
+        let mut idx = 0;
+        for seg in &mut segments {
+            if let ConflictSegment::Conflict { base, .. } = seg {
+                if base.is_none()
+                    && let Some(found) = bases.get(idx).cloned().flatten()
+                {
+                    *base = Some(found);
+                }
+                idx += 1;
+            }
+        }
+    }
+
     Ok(ConflictFile {
         path: file.to_string(),
         raw,
@@ -323,8 +391,14 @@ mod tests {
             .unwrap();
         assert!(!merge.success());
 
-        let conflict = read_conflict(&fixture.work, "README.md").unwrap();
+        let conflict = read_conflict(&mut Git::new(&fixture.work), "README.md")
+            .await
+            .unwrap();
         assert_eq!(conflict.conflict_count, 1);
+        assert!(matches!(
+            &conflict.segments[0],
+            ConflictSegment::Conflict { base: Some(base), .. } if base == "hello\n"
+        ));
 
         let resolved = resolve_conflict(
             Git::new(&fixture.work),

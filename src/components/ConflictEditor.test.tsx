@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ConflictFile } from "../types";
-import { ConflictEditor, assembleContent, hasConflictMarkers } from "./ConflictEditor";
+import { ConflictEditor, assembleContent, diffWords, hasConflictMarkers } from "./ConflictEditor";
 
 const sample: ConflictFile = {
   path: "app.ts",
@@ -17,7 +17,7 @@ const sample: ConflictFile = {
       oursLabel: "HEAD",
       theirsLabel: "main",
       ours: "ours\n",
-      base: null,
+      base: "base\n",
       theirs: "theirs\n",
     },
     { kind: "context", text: "bottom\n" },
@@ -28,15 +28,33 @@ describe("ConflictEditor helpers", () => {
   it("assembles resolved content and detects conflict markers", () => {
     expect(hasConflictMarkers(sample.raw)).toBe(true);
     const merged = assembleContent(sample.segments, {
-      0: { state: "bothLR", text: "ours\ntheirs\n" },
+      0: { resolved: true, leftDone: true, rightDone: true, text: "ours\ntheirs\n" },
     });
     expect(merged).toBe("top\nours\ntheirs\nbottom\n");
     expect(hasConflictMarkers(merged)).toBe(false);
   });
+
+  it("highlights changed words and respects whitespace ignore modes", () => {
+    const words = diffWords(
+      "export const subject = 'Hi there';",
+      "export const subject = 'Hello';",
+      "none",
+    );
+    expect(words.filter((s) => s.changed).map((s) => s.text)).toEqual(["Hi there"]);
+
+    const trimmed = diffWords("  hello  \n", "hello\n", "trim");
+    expect(trimmed.some((s) => s.changed)).toBe(false);
+
+    const ignored = diffWords("a   +   b", "a + b", "ignore");
+    expect(ignored.some((s) => s.changed)).toBe(false);
+
+    const strict = diffWords("a   +   b", "a + b", "none");
+    expect(strict.some((s) => s.changed)).toBe(true);
+  });
 });
 
 describe("ConflictEditor", () => {
-  it("resolves a conflict hunk in 3-way view and marks resolved", async () => {
+  it("prefills base in Result, accepts Left then Right via gutter arrows, and applies changes", async () => {
     const user = userEvent.setup();
     const calls: { cmd: string; args: Record<string, unknown> }[] = [];
     mockIPC((cmd, payload) => {
@@ -58,13 +76,17 @@ describe("ConflictEditor", () => {
       <ConflictEditor path="/src/repo" file="app.ts" onResolved={onResolved} onClose={() => {}} />,
     );
 
-    expect(await screen.findByText("1 of 1 conflict remaining")).toBeInTheDocument();
-    await user.click(
-      screen.getByRole("button", { name: "Accept Both (Yours then Theirs) for conflict 1" }),
-    );
+    expect(await screen.findByText("1 conflict")).toBeInTheDocument();
+    expect(screen.getByLabelText("Result for conflict 1")).toHaveValue("base\n");
+
+    await user.click(screen.getByRole("button", { name: "Accept Left for conflict 1" }));
+    expect(screen.getByLabelText("Result for conflict 1")).toHaveValue("ours\n");
     expect(screen.getByText("All conflicts resolved")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Apply & mark resolved" }));
+    await user.click(screen.getByRole("button", { name: "Accept Right for conflict 1" }));
+    expect(screen.getByLabelText("Result for conflict 1")).toHaveValue("ours\ntheirs\n");
+
+    await user.click(screen.getByRole("button", { name: "Apply Changes" }));
     await waitFor(() =>
       expect(calls.find((c) => c.cmd === "resolve_conflict")?.args).toEqual({
         path: "/src/repo",
