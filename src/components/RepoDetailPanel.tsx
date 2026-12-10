@@ -23,7 +23,7 @@ import { webUrl } from "../remoteUrls";
 import { useNow } from "../useNow";
 import { ChangesPanel } from "./ChangesPanel";
 import { ConflictEditor } from "./ConflictEditor";
-import { DiffView, FileDiffList, changeCounts } from "./DiffView";
+import { DiffView, FileDiffList, SideBySideDiffModal, changeCounts } from "./DiffView";
 import { InteractiveRebasePanel } from "./InteractiveRebasePanel";
 
 export type DetailTab = "changes" | "stashes" | "branches" | "maintenance" | "mainBranches";
@@ -540,6 +540,7 @@ function WorkingFileDiff({
   summary: RepoSummary | undefined;
   onClose: () => void;
 }) {
+  const [sideBySide, setSideBySide] = useState(false);
   const diff = useLoad<FileDiff>(
     () => api.workingFileDiff(path, change.path, change.kind === "untracked"),
     [path, change.path, change.kind, summary],
@@ -552,11 +553,15 @@ function WorkingFileDiff({
         <code>{change.path}</code>
         <span className="muted">{changeCounts(diff.value)}</span>
         <span className="spacer" />
+        <button onClick={() => setSideBySide(true)}>Side-by-side</button>
         <button aria-label={`Close diff for ${change.path}`} onClick={onClose}>
           Close
         </button>
       </div>
       <DiffView patch={diff.value.patch} truncated={diff.value.truncated} />
+      {sideBySide && (
+        <SideBySideDiffModal files={[diff.value]} onClose={() => setSideBySide(false)} />
+      )}
     </div>
   );
 }

@@ -204,7 +204,7 @@ pub fn parse_conflicts(raw: &str) -> (Vec<ConflictSegment>, usize) {
     (segments, conflict_count)
 }
 
-async fn load_diff3_bases(git: &mut Git, file: &str) -> Option<Vec<Option<String>>> {
+async fn load_diff3_segments(git: &mut Git, file: &str) -> Option<(Vec<ConflictSegment>, usize)> {
     let base_ref = format!(":1:{file}");
     let ours_ref = format!(":2:{file}");
     let theirs_ref = format!(":3:{file}");
@@ -234,6 +234,12 @@ async fn load_diff3_bases(git: &mut Git, file: &str) -> Option<Vec<Option<String
             "merge-file",
             "--diff3",
             "-p",
+            "-L",
+            "HEAD",
+            "-L",
+            "base",
+            "-L",
+            "incoming",
             ours_path.to_str()?,
             base_path.to_str()?,
             theirs_path.to_str()?,
@@ -243,15 +249,7 @@ async fn load_diff3_bases(git: &mut Git, file: &str) -> Option<Vec<Option<String
     let _ = fs::remove_dir_all(&tmp_dir);
 
     let output = merged?.stdout;
-    let (segments, _) = parse_conflicts(&output);
-    let bases = segments
-        .into_iter()
-        .filter_map(|seg| match seg {
-            ConflictSegment::Conflict { base, .. } => Some(base),
-            ConflictSegment::Context { .. } => None,
-        })
-        .collect();
-    Some(bases)
+    Some(parse_conflicts(&output))
 }
 
 pub async fn read_conflict(git: &mut Git, file: &str) -> Result<ConflictFile, String> {
@@ -268,21 +266,35 @@ pub async fn read_conflict(git: &mut Git, file: &str) -> Result<ConflictFile, St
     let bytes = fs::read(&full_path).map_err(|e| format!("Could not read {file}: {e}"))?;
     let raw = String::from_utf8(bytes)
         .map_err(|_| format!("{file} is not valid UTF-8 text; open it in an external editor"))?;
-    let (mut segments, conflict_count) = parse_conflicts(&raw);
+    let (mut segments, mut conflict_count) = parse_conflicts(&raw);
 
-    let needs_base = segments
-        .iter()
-        .any(|s| matches!(s, ConflictSegment::Conflict { base: None, .. }));
-    if needs_base && let Some(bases) = load_diff3_bases(git, file).await {
-        let mut idx = 0;
-        for seg in &mut segments {
-            if let ConflictSegment::Conflict { base, .. } = seg {
-                if base.is_none()
-                    && let Some(found) = bases.get(idx).cloned().flatten()
-                {
-                    *base = Some(found);
+    let needs_base = conflict_count == 0
+        || segments
+            .iter()
+            .any(|s| matches!(s, ConflictSegment::Conflict { base: None, .. }));
+    if needs_base && let Some((diff3_segments, diff3_count)) = load_diff3_segments(git, file).await
+    {
+        if conflict_count == 0 && diff3_count > 0 {
+            segments = diff3_segments;
+            conflict_count = diff3_count;
+        } else {
+            let bases: Vec<Option<String>> = diff3_segments
+                .into_iter()
+                .filter_map(|seg| match seg {
+                    ConflictSegment::Conflict { base, .. } => Some(base),
+                    ConflictSegment::Context { .. } => None,
+                })
+                .collect();
+            let mut idx = 0;
+            for seg in &mut segments {
+                if let ConflictSegment::Conflict { base, .. } = seg {
+                    if base.is_none()
+                        && let Some(found) = bases.get(idx).cloned().flatten()
+                    {
+                        *base = Some(found);
+                    }
+                    idx += 1;
                 }
-                idx += 1;
             }
         }
     }
