@@ -11,6 +11,7 @@ import type {
   UnpushedBranch,
   UnpushedReport,
 } from "../types";
+import { TriStateCheckbox } from "./BranchTree";
 import { FileDiffList } from "./DiffView";
 
 type RepoUnpushed =
@@ -282,6 +283,16 @@ export function UnpushedView({
       return next;
     });
 
+  const setSelected = (setter: typeof setSelectedStashes, itemKeys: string[], selected: boolean) =>
+    setter((current) => {
+      const next = new Set(current);
+      for (const itemKey of itemKeys) {
+        if (selected) next.add(itemKey);
+        else next.delete(itemKey);
+      }
+      return next;
+    });
+
   return (
     <div className="cleanup">
       <div className="toolbar">
@@ -371,7 +382,13 @@ export function UnpushedView({
             nowUnix={nowUnix}
             busy={busy}
             isStashSelected={(sha) => selectedStashes.has(key(repo, sha))}
-            onToggleStash={(sha) => toggle(setSelectedStashes, key(repo, sha))}
+            onSetStashesSelected={(shas, selected) =>
+              setSelected(
+                setSelectedStashes,
+                shas.map((sha) => key(repo, sha)),
+                selected,
+              )
+            }
             onApplyStash={(sha, pop) => void applyStash(repo, sha, pop)}
             isBranchSelected={(name) => selectedBranches.has(key(repo, name))}
             onToggleBranch={(name) => toggle(setSelectedBranches, key(repo, name))}
@@ -403,7 +420,7 @@ interface SectionProps {
   nowUnix: number;
   busy: boolean;
   isStashSelected: (sha: string) => boolean;
-  onToggleStash: (sha: string) => void;
+  onSetStashesSelected: (shas: string[], selected: boolean) => void;
   onApplyStash: (sha: string, pop: boolean) => void;
   isBranchSelected: (name: string) => boolean;
   onToggleBranch: (name: string) => void;
@@ -419,7 +436,7 @@ function RepoSection({
   nowUnix,
   busy,
   isStashSelected,
-  onToggleStash,
+  onSetStashesSelected,
   onApplyStash,
   isBranchSelected,
   onToggleBranch,
@@ -543,7 +560,17 @@ function RepoSection({
         )}
         {report.stashes.length > 0 && (
           <>
-            <h4>Stashes</h4>
+            <h4>
+              <label>
+                <TriStateCheckbox
+                  label={`Select all stashes in ${name}`}
+                  names={report.stashes.map((s) => s.sha)}
+                  isSelected={isStashSelected}
+                  onSetSelected={onSetStashesSelected}
+                />
+                Stashes
+              </label>
+            </h4>
             <table>
               <tbody>
                 {report.stashes.map((stash) => {
@@ -556,7 +583,9 @@ function RepoSection({
                             type="checkbox"
                             aria-label={`Select stash ${stash.message} in ${name}`}
                             checked={isStashSelected(stash.sha)}
-                            onChange={() => onToggleStash(stash.sha)}
+                            onChange={() =>
+                              onSetStashesSelected([stash.sha], !isStashSelected(stash.sha))
+                            }
                           />
                         </td>
                         <td>
