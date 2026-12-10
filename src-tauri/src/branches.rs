@@ -53,6 +53,7 @@ pub struct BranchInfo {
     pub author: String,
     pub subject: String,
     pub unique_commits: Option<u32>,
+    pub contained_in_remote: Option<String>,
     pub merged: Option<Merged>,
     pub protection: Option<Protection>,
     pub worktree: Option<PathBuf>,
@@ -295,15 +296,72 @@ async fn squash_merged_into(git: &mut Git, rev: &str, base: &str) -> Result<bool
     Ok(cherry.success() && cherry.stdout.starts_with("- "))
 }
 
-async fn unique_commits(git: &mut Git, rev: &str, bases: &[String]) -> Option<u32> {
-    let base = bases.first()?;
-    let range = format!("{base}..{rev}");
-    git.run_ok(&["rev-list", "--count", &range])
+async fn unique_commits(
+    git: &mut Git,
+    rev: &str,
+    bases: &[String],
+    has_remotes: bool,
+) -> Option<u32> {
+    if !has_remotes && bases.is_empty() {
+        return None;
+    }
+    let mut args = vec!["rev-list", "--count", rev, "--not"];
+    if has_remotes {
+        args.push("--remotes");
+    }
+    args.extend(bases.iter().map(String::as_str));
+    git.run_ok(&args).await.ok()?.trim().parse().ok()
+}
+
+fn pick_containing_remote(
+    output: &str,
+    upstream: Option<&str>,
+    primary_remote: Option<&str>,
+) -> Option<String> {
+    let mut candidates: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.ends_with("/HEAD"))
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    if let Some(upstream) = upstream {
+        if candidates.contains(&upstream) {
+            return Some(upstream.to_string());
+        }
+    }
+    candidates.sort_by_key(|name| {
+        let remote = name.split('/').next().unwrap_or("");
+        let rank = if remote == UPSTREAM_REMOTE {
+            0
+        } else if Some(remote) == primary_remote {
+            1
+        } else {
+            2
+        };
+        (rank, *name)
+    });
+    candidates.first().map(|s| (*s).to_string())
+}
+
+async fn contained_in_remote(
+    git: &mut Git,
+    rev: &str,
+    upstream: Option<&str>,
+    primary_remote: Option<&str>,
+) -> Option<String> {
+    let output = git
+        .run_ok(&[
+            "for-each-ref",
+            "--contains",
+            rev,
+            "--format=%(refname:lstrip=2)",
+            "refs/remotes/",
+        ])
         .await
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
+        .ok()?;
+    pick_containing_remote(&output, upstream, primary_remote)
 }
 
 pub fn protection(
@@ -412,6 +470,8 @@ pub async fn analyze(git: &mut Git, fetch: bool) -> Result<BranchReport, GitErro
         fetch_remotes(git, &mut warnings).await?;
     }
     let context = RepoContext::load(git).await?;
+    let has_remotes = !git.run_ok(&["remote"]).await?.trim().is_empty();
+    let primary_remote = context.default.as_ref().and_then(|d| d.remote.as_deref());
     if context.bases.is_empty() {
         warnings.push("Could not determine the default branch to compare against".to_string());
     }
@@ -420,13 +480,20 @@ pub async fn analyze(git: &mut Git, fetch: bool) -> Result<BranchReport, GitErro
     let mut branches = Vec::with_capacity(context.branches.len());
     for raw in &context.branches {
         let protection = context.protection(&raw.name);
-        let (merged, unique) = if protection == Some(Protection::Default) {
-            (None, None)
+        let (merged, unique, contained) = if protection == Some(Protection::Default) {
+            (None, None, None)
         } else {
-            (
-                merge_evidence(git, &raw.name, &context.bases).await?,
-                unique_commits(git, &raw.name, &context.bases).await,
-            )
+            let merged = merge_evidence(git, &raw.name, &context.bases).await?;
+            let unique = unique_commits(git, &raw.sha, &context.bases, has_remotes).await;
+            let contained = if merged.is_none() && unique == Some(0) && has_remotes {
+                let live_upstream = (!raw.upstream_gone)
+                    .then_some(raw.upstream.as_deref())
+                    .flatten();
+                contained_in_remote(git, &raw.sha, live_upstream, primary_remote).await
+            } else {
+                None
+            };
+            (merged, unique, contained)
         };
         branches.push(BranchInfo {
             name: raw.name.clone(),
@@ -437,6 +504,7 @@ pub async fn analyze(git: &mut Git, fetch: bool) -> Result<BranchReport, GitErro
             author: raw.author.clone(),
             subject: raw.subject.clone(),
             unique_commits: unique,
+            contained_in_remote: contained,
             merged,
             protection,
             worktree: checked_out.get(&raw.name).cloned(),
@@ -559,5 +627,30 @@ prunable gitdir file points to non-existent location
         assert_eq!(check("current"), Some(Protection::Current));
         assert_eq!(check("wt"), Some(Protection::CheckedOutInWorktree));
         assert_eq!(check("other"), None);
+    }
+
+    #[test]
+    fn picks_preferred_containing_remote() {
+        let refs = "origin/HEAD\nfork/feat\norigin/release\nupstream/release\n";
+        assert_eq!(
+            pick_containing_remote(refs, Some("origin/release"), Some("origin")),
+            Some("origin/release".into())
+        );
+        assert_eq!(
+            pick_containing_remote(refs, None, Some("origin")),
+            Some("upstream/release".into())
+        );
+        assert_eq!(
+            pick_containing_remote(
+                "origin/HEAD\nfork/feat\norigin/feat\n",
+                None,
+                Some("origin")
+            ),
+            Some("origin/feat".into())
+        );
+        assert_eq!(
+            pick_containing_remote("origin/HEAD\n", None, Some("origin")),
+            None
+        );
     }
 }

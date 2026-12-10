@@ -23,6 +23,7 @@ const branch = (overrides: Partial<BranchInfo>): BranchInfo => ({
   author: "Ann",
   subject: "Work",
   uniqueCommits: 2,
+  containedInRemote: null,
   merged: null,
   protection: null,
   worktree: null,
@@ -66,11 +67,20 @@ describe("describeBranch", () => {
       describeBranch(branch({ merged: { evidence: "patchEquivalent", base: "main" } }), "merged"),
     ).toBe("Rebased onto main");
     expect(describeBranch(branch({ upstreamGone: true }), "remoteDeleted")).toBe(
-      "origin/feature was deleted; 2 commits not on default branch",
+      "origin/feature was deleted; 2 commits not on any remote branch",
     );
+    expect(
+      describeBranch(
+        branch({ upstreamGone: true, uniqueCommits: 0, containedInRemote: "origin/release-2.x" }),
+        "remoteDeleted",
+      ),
+    ).toBe("origin/feature was deleted; all commits are on origin/release-2.x");
     expect(describeBranch(branch({ uniqueCommits: 1 }), "stale")).toBe(
-      "1 commit not on default branch",
+      "1 commit not on any remote branch",
     );
+    expect(
+      describeBranch(branch({ uniqueCommits: 0, containedInRemote: "origin/feature" }), "stale"),
+    ).toBe("All commits are on origin/feature");
     expect(
       describeBranch(branch({ protection: "checkedOutInWorktree", worktree: "/wt" }), "protected"),
     ).toBe("Checked out in /wt");
