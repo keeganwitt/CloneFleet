@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { recordAction, summarizeItems } from "../activityLog";
 import { api } from "../api";
 import { formatAge } from "../cleanup";
 import { basename } from "../format";
 import type {
   CleanupResult,
+  FileDiff,
   ItemOutcome,
   MergeEvidence,
   UnpushedBranch,
   UnpushedReport,
 } from "../types";
+import { FileDiffList } from "./DiffView";
 
 type RepoUnpushed =
   | { status: "loading" }
@@ -202,12 +204,43 @@ export function UnpushedView({ paths, initialFilter, onChanged }: Props) {
     }
   };
 
+  const applyStash = async (repo: string, sha: string, pop: boolean) => {
+    setBusy(true);
+    try {
+      const result = await api.stashApply(repo, sha, pop);
+      recordAction(repo, pop ? "Pop stash" : "Apply stash", result.outcome, result.commands);
+      setResults((current) => ({
+        ...current,
+        [repo]: [{ item: sha, ...result.outcome }],
+      }));
+      await analyze([repo], false);
+      onChanged([repo]);
+    } catch (error) {
+      setResults((current) => ({
+        ...current,
+        [repo]: [{ item: sha, status: "failed", message: errorMessage(error) }],
+      }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const dropStashes = async () => {
     const message =
       `Drop ${plural(stashTargets.length, "stash", "stashes")}?\n\n` +
       "Dropped stashes can only be recovered by SHA until git garbage-collects them.";
     if (!(await api.confirmDestructive(message, "Drop stashes"))) return;
     await applyToRepos(stashTargets, "Drop stashes", (repo, shas) => api.dropStashes(repo, shas));
+  };
+
+  const pushBranches = async () => {
+    const message =
+      `Push ${plural(branchTargets.length, "branch", "branches")} to their remotes?\n\n` +
+      "Branches without an upstream will be pushed to the primary remote with tracking enabled.";
+    if (!(await api.confirmDestructive(message, "Push branches"))) return;
+    await applyToRepos(branchTargets, "Push branches", (repo, names) =>
+      api.pushBranches(repo, names),
+    );
   };
 
   const deleteBranches = async () => {
@@ -303,6 +336,9 @@ export function UnpushedView({ paths, initialFilter, onChanged }: Props) {
           />
           days
         </span>
+        <button disabled={busy || branchTargets.length === 0} onClick={pushBranches}>
+          Push {plural(branchTargets.length, "branch", "branches")}
+        </button>
         <button disabled={busy || branchTargets.length === 0} onClick={deleteBranches}>
           Delete {plural(branchTargets.length, "branch", "branches")}
         </button>
@@ -323,8 +359,10 @@ export function UnpushedView({ paths, initialFilter, onChanged }: Props) {
             entry={entry}
             results={results[repo]}
             nowUnix={nowUnix}
+            busy={busy}
             isStashSelected={(sha) => selectedStashes.has(key(repo, sha))}
             onToggleStash={(sha) => toggle(setSelectedStashes, key(repo, sha))}
+            onApplyStash={(sha, pop) => void applyStash(repo, sha, pop)}
             isBranchSelected={(name) => selectedBranches.has(key(repo, name))}
             onToggleBranch={(name) => toggle(setSelectedBranches, key(repo, name))}
           />
@@ -339,8 +377,10 @@ interface SectionProps {
   entry: RepoUnpushed | undefined;
   results: ItemOutcome[] | undefined;
   nowUnix: number;
+  busy: boolean;
   isStashSelected: (sha: string) => boolean;
   onToggleStash: (sha: string) => void;
+  onApplyStash: (sha: string, pop: boolean) => void;
   isBranchSelected: (name: string) => boolean;
   onToggleBranch: (name: string) => void;
 }
@@ -350,12 +390,42 @@ function RepoSection({
   entry,
   results,
   nowUnix,
+  busy,
   isStashSelected,
   onToggleStash,
+  onApplyStash,
   isBranchSelected,
   onToggleBranch,
 }: SectionProps) {
   const name = basename(repo);
+  const [expandedStash, setExpandedStash] = useState<string>();
+  const [stashDiffs, setStashDiffs] = useState<
+    Record<
+      string,
+      | { status: "loading" }
+      | { status: "error"; error: string }
+      | { status: "loaded"; files: FileDiff[] }
+    >
+  >({});
+
+  const toggleStashDiff = (sha: string) => {
+    if (expandedStash === sha) {
+      setExpandedStash(undefined);
+      return;
+    }
+    setExpandedStash(sha);
+    if (!stashDiffs[sha]) {
+      setStashDiffs((current) => ({ ...current, [sha]: { status: "loading" } }));
+      api.stashDiff(repo, sha).then(
+        (files) => setStashDiffs((current) => ({ ...current, [sha]: { status: "loaded", files } })),
+        (error) =>
+          setStashDiffs((current) => ({
+            ...current,
+            [sha]: { status: "error", error: errorMessage(error) },
+          })),
+      );
+    }
+  };
   let body;
   let headline;
   if (!entry || entry.status === "loading") {
@@ -426,23 +496,66 @@ function RepoSection({
             <h4>Stashes</h4>
             <table>
               <tbody>
-                {report.stashes.map((stash) => (
-                  <tr key={stash.sha}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select stash ${stash.message} in ${name}`}
-                        checked={isStashSelected(stash.sha)}
-                        onChange={() => onToggleStash(stash.sha)}
-                      />
-                    </td>
-                    <td>
-                      <code>stash@{`{${stash.index}}`}</code>
-                    </td>
-                    <td>{stash.message}</td>
-                    <td className="muted">{formatAge(nowUnix, stash.createdUnix)}</td>
-                  </tr>
-                ))}
+                {report.stashes.map((stash) => {
+                  const diffState = expandedStash === stash.sha ? stashDiffs[stash.sha] : undefined;
+                  return (
+                    <Fragment key={stash.sha}>
+                      <tr>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select stash ${stash.message} in ${name}`}
+                            checked={isStashSelected(stash.sha)}
+                            onChange={() => onToggleStash(stash.sha)}
+                          />
+                        </td>
+                        <td>
+                          <code>stash@{`{${stash.index}}`}</code>
+                        </td>
+                        <td>{stash.message}</td>
+                        <td className="muted">{formatAge(nowUnix, stash.createdUnix)}</td>
+                        <td className="change-actions">
+                          <button
+                            aria-expanded={expandedStash === stash.sha}
+                            aria-label={`Diff stash ${stash.index} in ${name}`}
+                            onClick={() => toggleStashDiff(stash.sha)}
+                          >
+                            {expandedStash === stash.sha ? "Hide diff" : "Diff"}
+                          </button>
+                          <button
+                            disabled={busy}
+                            aria-label={`Apply stash ${stash.index} in ${name}`}
+                            onClick={() => onApplyStash(stash.sha, false)}
+                          >
+                            Apply
+                          </button>
+                          <button
+                            disabled={busy}
+                            aria-label={`Pop stash ${stash.index} in ${name}`}
+                            onClick={() => onApplyStash(stash.sha, true)}
+                          >
+                            Pop
+                          </button>
+                        </td>
+                      </tr>
+                      {diffState && (
+                        <tr>
+                          <td colSpan={5}>
+                            {diffState.status === "loading" && (
+                              <p className="muted">Loading stash diff…</p>
+                            )}
+                            {diffState.status === "error" && (
+                              <p className="error">{diffState.error}</p>
+                            )}
+                            {diffState.status === "loaded" && (
+                              <FileDiffList files={diffState.files} />
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </>

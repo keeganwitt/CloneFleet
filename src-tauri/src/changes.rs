@@ -1,6 +1,10 @@
+use std::path::{Component, Path, PathBuf};
+
 use serde::Serialize;
 
-use crate::git::{Git, GitError};
+use crate::actions::{ActionResult, Outcome, blocked_by_operation, plural};
+use crate::git::{CommandRecord, Git, GitError, failure_message};
+use crate::status::repo_status;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +113,190 @@ pub async fn list_changes(git: &mut Git) -> Result<Vec<FileChange>, GitError> {
     Ok(parse_changes(&output))
 }
 
+fn action_result(outcome: Outcome, git: Git) -> ActionResult {
+    ActionResult {
+        outcome,
+        follow_up: None,
+        commands: git.into_log(),
+    }
+}
+
+fn safe_repo_path(repo: &Path, relative: &str) -> Option<PathBuf> {
+    let trimmed = relative.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let rel = Path::new(trimmed);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return None;
+    }
+    Some(repo.join(rel))
+}
+
+pub async fn stage_files(mut git: Git, files: &[String]) -> Result<ActionResult, GitError> {
+    if files.is_empty() {
+        return Ok(action_result(Outcome::succeeded("Nothing to stage"), git));
+    }
+    let mut args = vec!["add", "--"];
+    args.extend(files.iter().map(String::as_str));
+    let record = git.run(&args).await?;
+    let outcome = if record.success() {
+        Outcome::succeeded(format!("Staged {}", plural(files.len() as u32, "file")))
+    } else {
+        Outcome::failed(failure_message(&record))
+    };
+    Ok(action_result(outcome, git))
+}
+
+pub async fn unstage_files(mut git: Git, files: &[String]) -> Result<ActionResult, GitError> {
+    if files.is_empty() {
+        return Ok(action_result(Outcome::succeeded("Nothing to unstage"), git));
+    }
+    let has_head = git
+        .succeeds(&["rev-parse", "--verify", "--quiet", "HEAD"])
+        .await?;
+    let mut args = if has_head {
+        vec!["reset", "--quiet", "HEAD", "--"]
+    } else {
+        vec!["rm", "--cached", "--quiet", "-r", "--"]
+    };
+    args.extend(files.iter().map(String::as_str));
+    let record = git.run(&args).await?;
+    let outcome = if record.success() {
+        Outcome::succeeded(format!("Unstaged {}", plural(files.len() as u32, "file")))
+    } else {
+        Outcome::failed(failure_message(&record))
+    };
+    Ok(action_result(outcome, git))
+}
+
+pub async fn stage_all(mut git: Git, include_untracked: bool) -> Result<ActionResult, GitError> {
+    let flag = if include_untracked {
+        "--all"
+    } else {
+        "--update"
+    };
+    let record = git.run(&["add", flag]).await?;
+    let outcome = if record.success() {
+        Outcome::succeeded(if include_untracked {
+            "Staged all changes including untracked files"
+        } else {
+            "Staged all tracked changes"
+        })
+    } else {
+        Outcome::failed(failure_message(&record))
+    };
+    Ok(action_result(outcome, git))
+}
+
+pub async fn discard_changes(mut git: Git, files: &[String]) -> Result<ActionResult, GitError> {
+    if files.is_empty() {
+        return Ok(action_result(Outcome::succeeded("Nothing to discard"), git));
+    }
+    let status = repo_status(&mut git).await?;
+    if let Some(blocked) = blocked_by_operation(&status) {
+        return Ok(action_result(blocked, git));
+    }
+
+    let current = list_changes(&mut git).await?;
+    let mut to_restore: Vec<String> = Vec::new();
+    let mut to_unstage_added: Vec<String> = Vec::new();
+    let mut to_trash: Vec<String> = Vec::new();
+
+    for file in files {
+        let Some(change) = current.iter().find(|c| &c.path == file) else {
+            continue;
+        };
+        match change.kind {
+            ChangeKind::Untracked => to_trash.push(change.path.clone()),
+            ChangeKind::Added => {
+                to_unstage_added.push(change.path.clone());
+                to_trash.push(change.path.clone());
+            }
+            ChangeKind::Renamed => {
+                to_unstage_added.push(change.path.clone());
+                to_trash.push(change.path.clone());
+                if let Some(original) = &change.original_path {
+                    to_restore.push(original.clone());
+                }
+            }
+            _ => to_restore.push(change.path.clone()),
+        }
+    }
+
+    if to_restore.is_empty() && to_unstage_added.is_empty() && to_trash.is_empty() {
+        return Ok(action_result(Outcome::succeeded("Nothing to discard"), git));
+    }
+
+    if !to_unstage_added.is_empty() {
+        let mut args = vec!["rm", "--cached", "--quiet", "-r", "--"];
+        args.extend(to_unstage_added.iter().map(String::as_str));
+        let record = git.run(&args).await?;
+        if !record.success() {
+            return Ok(action_result(
+                Outcome::failed(failure_message(&record)),
+                git,
+            ));
+        }
+    }
+
+    if !to_restore.is_empty() {
+        let mut args = vec!["restore", "--staged", "--worktree", "--"];
+        args.extend(to_restore.iter().map(String::as_str));
+        let record = git.run(&args).await?;
+        if !record.success() {
+            return Ok(action_result(
+                Outcome::failed(failure_message(&record)),
+                git,
+            ));
+        }
+    }
+
+    for relative in &to_trash {
+        let Some(full_path) = safe_repo_path(git.repo(), relative) else {
+            return Ok(action_result(
+                Outcome::failed(format!("Invalid path: {relative}")),
+                git,
+            ));
+        };
+        if !full_path.exists() && full_path.symlink_metadata().is_err() {
+            continue;
+        }
+        let path_for_task = full_path.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            crate::artifacts::Removal::Trash.remove(&path_for_task)
+        })
+        .await
+        .map_err(|e| GitError::Failed {
+            args: format!("move-to-trash {relative}"),
+            message: e.to_string(),
+        })?;
+        git.record(CommandRecord::filesystem(
+            &["move-to-trash", relative],
+            removed.as_ref().err().cloned(),
+        ));
+        if let Err(error) = removed {
+            return Ok(action_result(
+                Outcome::failed(format!("Couldn't move {relative} to the Trash: {error}")),
+                git,
+            ));
+        }
+    }
+
+    let count = files.len() as u32;
+    Ok(action_result(
+        Outcome::succeeded(format!("Discarded changes in {}", plural(count, "file"))),
+        git,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -169,5 +357,108 @@ u UU N... 100644 100644 100644 100644 f g h conflict.rs\0\
                 change("with space.txt", ChangeKind::Untracked, false, true),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn stages_and_unstages_individual_and_untracked_files() {
+        let fixture = Fixture::new();
+        fs::write(fixture.work.join("README.md"), "changed\n").unwrap();
+        fs::write(fixture.work.join("new.txt"), "hello\n").unwrap();
+
+        let staged = stage_files(Git::new(&fixture.work), &["new.txt".into()])
+            .await
+            .unwrap();
+        assert_eq!(staged.outcome, Outcome::succeeded("Staged 1 file"));
+
+        let changes = list_changes(&mut Git::new(&fixture.work)).await.unwrap();
+        assert!(
+            changes
+                .iter()
+                .any(|c| c.path == "new.txt" && c.kind == ChangeKind::Added && c.staged)
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|c| c.path == "README.md" && !c.staged && c.unstaged)
+        );
+
+        let unstaged = unstage_files(Git::new(&fixture.work), &["new.txt".into()])
+            .await
+            .unwrap();
+        assert_eq!(unstaged.outcome, Outcome::succeeded("Unstaged 1 file"));
+
+        let changes = list_changes(&mut Git::new(&fixture.work)).await.unwrap();
+        assert!(
+            changes
+                .iter()
+                .any(|c| c.path == "new.txt" && c.kind == ChangeKind::Untracked)
+        );
+    }
+
+    #[tokio::test]
+    async fn stage_all_respects_include_untracked() {
+        let fixture = Fixture::new();
+        fs::write(fixture.work.join("README.md"), "changed\n").unwrap();
+        fs::write(fixture.work.join("new.txt"), "hello\n").unwrap();
+
+        let tracked_only = stage_all(Git::new(&fixture.work), false).await.unwrap();
+        assert_eq!(
+            tracked_only.outcome,
+            Outcome::succeeded("Staged all tracked changes")
+        );
+        let changes = list_changes(&mut Git::new(&fixture.work)).await.unwrap();
+        assert!(changes.iter().any(|c| c.path == "README.md" && c.staged));
+        assert!(
+            changes
+                .iter()
+                .any(|c| c.path == "new.txt" && c.kind == ChangeKind::Untracked)
+        );
+
+        let all = stage_all(Git::new(&fixture.work), true).await.unwrap();
+        assert_eq!(
+            all.outcome,
+            Outcome::succeeded("Staged all changes including untracked files")
+        );
+        let changes = list_changes(&mut Git::new(&fixture.work)).await.unwrap();
+        assert!(changes.iter().any(|c| c.path == "new.txt" && c.staged));
+    }
+
+    #[tokio::test]
+    async fn discards_tracked_and_staged_changes() {
+        let fixture = Fixture::new();
+        fs::write(fixture.work.join("README.md"), "dirty\n").unwrap();
+        fixture.git(&fixture.work, &["add", "README.md"]);
+        fs::write(fixture.work.join("README.md"), "dirtier\n").unwrap();
+
+        let result = discard_changes(Git::new(&fixture.work), &["README.md".into()])
+            .await
+            .unwrap();
+        assert_eq!(
+            result.outcome,
+            Outcome::succeeded("Discarded changes in 1 file")
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.work.join("README.md")).unwrap(),
+            "hello\n"
+        );
+        assert!(
+            list_changes(&mut Git::new(&fixture.work))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn rejects_escaping_repo_paths() {
+        let repo = Path::new("/tmp/repo");
+        assert!(safe_repo_path(repo, "../outside.txt").is_none());
+        assert!(safe_repo_path(repo, "/abs/path.txt").is_none());
+        assert!(safe_repo_path(repo, "").is_none());
+        assert_eq!(
+            safe_repo_path(repo, "sub/file.txt"),
+            Some(repo.join("sub/file.txt"))
+        );
+        assert_eq!(safe_repo_path(repo, "scratch/"), Some(repo.join("scratch")));
     }
 }

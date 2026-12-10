@@ -1577,6 +1577,37 @@ select {
   font-size: 12px;
 }
 
+.changes-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.commit-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.commit-form input[type="text"] {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+.change-actions {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.change-actions button {
+  padding: 2px 7px;
+  font-size: 12px;
+}
+.operation-banner {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-alt, transparent);
+}
+
 @media (max-width: 735px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);

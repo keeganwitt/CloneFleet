@@ -114,6 +114,63 @@ function mockBackend(settings: BranchSettings = { primary: null, additional: [] 
         return null;
       case "open_web":
         return null;
+      case "stage_files":
+        return {
+          outcome: { status: "succeeded", message: "Staged 1 file" },
+          followUp: null,
+          commands: [],
+        };
+      case "discard_changes":
+        return {
+          outcome: { status: "succeeded", message: "Discarded changes in 1 file" },
+          followUp: null,
+          commands: [],
+        };
+      case "run_action":
+        return {
+          outcome: { status: "succeeded", message: "Committed abc1234" },
+          followUp: null,
+          commands: [],
+        };
+      case "list_stashes":
+        return [{ index: 0, sha: "stash0", createdUnix: now - 600, message: "On main: wip" }];
+      case "stash_diff":
+        return [
+          {
+            path: "app.ts",
+            oldPath: null,
+            additions: 1,
+            deletions: 0,
+            patch: "diff --git a/app.ts b/app.ts\n@@ -1 +1,2 @@\n+stashed\n",
+            truncated: false,
+          },
+        ];
+      case "stash_apply":
+        return {
+          outcome: {
+            status: "succeeded",
+            message: args.pop ? "Popped On main: wip" : "Applied On main: wip",
+          },
+          followUp: null,
+          commands: [],
+        };
+      case "stash_branch":
+        return {
+          outcome: { status: "succeeded", message: `Created branch ${args.branch}` },
+          followUp: null,
+          commands: [],
+        };
+      case "delete_branches":
+        return {
+          items: (args.branches as string[]).map((item) => ({
+            item,
+            status: "succeeded",
+            message: `Deleted ${item}`,
+          })),
+          commands: [],
+        };
+      case "plugin:dialog|message":
+        return (args.buttons as { OkCancelCustom: [string, string] }).OkCancelCustom[0];
       default:
         throw new Error(`unexpected ${cmd}`);
     }
@@ -257,5 +314,152 @@ describe("RepoDetailPanel", () => {
     render(<Harness initialTab="changes" />);
     await user.click(screen.getByRole("tab", { name: "Main branches" }));
     expect(await screen.findByLabelText("Primary branch")).toBeInTheDocument();
+  });
+
+  it("stages, commits untracked files, and discards changes", async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend();
+    render(<Harness initialTab="changes" />);
+
+    await user.click(await screen.findByRole("button", { name: "Stage notes.md" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "stage_files")?.args).toEqual({
+        path: "/src/repo",
+        files: ["notes.md"],
+      }),
+    );
+
+    await user.type(screen.getByLabelText("Commit message"), "Add notes");
+    await user.click(screen.getByRole("button", { name: "Commit" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "run_action")?.args).toEqual({
+        path: "/src/repo",
+        action: {
+          type: "commit",
+          message: "Add notes",
+          includeUntracked: true,
+          stagedOnly: false,
+        },
+        runId: null,
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Discard app.ts" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "discard_changes")?.args).toEqual({
+        path: "/src/repo",
+        files: ["app.ts"],
+      }),
+    );
+  });
+
+  it("manages stashes: previews diff, applies, branches, and creates stashes", async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend();
+    render(<Harness initialTab="stashes" />);
+
+    await user.click(await screen.findByRole("button", { name: /stash@\{0\}/ }));
+    expect(await screen.findByText("1 file in stash")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Apply stash 0" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "stash_apply")?.args).toEqual({
+        path: "/src/repo",
+        sha: "stash0",
+        pop: false,
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Branch from stash 0" }));
+    await user.type(screen.getByLabelText("New branch name from stash"), "saved-work");
+    await user.click(screen.getByRole("button", { name: "Create branch" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "stash_branch")?.args).toEqual({
+        path: "/src/repo",
+        sha: "stash0",
+        branch: "saved-work",
+      }),
+    );
+
+    await user.type(screen.getByLabelText("Stash message"), "checkpoint");
+    await user.click(screen.getByLabelText("Include untracked"));
+    await user.click(screen.getByRole("button", { name: "Stash changes" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "run_action")?.args).toEqual({
+        path: "/src/repo",
+        action: { type: "stash", message: "checkpoint", includeUntracked: true },
+        runId: null,
+      }),
+    );
+  });
+
+  it("creates, switches, rebases, compares against a chosen base, and deletes branches", async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend();
+    render(<Harness initialTab="branches" initialBranch="feature" />);
+
+    await screen.findByText("Add feature");
+    await user.selectOptions(screen.getByLabelText("Compare base"), "main");
+    await waitFor(() =>
+      expect(calls.some((c) => c.cmd === "branch_diff" && c.args.base === "main")).toBe(true),
+    );
+
+    await user.type(screen.getByLabelText("New branch name"), "topic");
+    await user.click(screen.getByRole("button", { name: "Create branch" }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.cmd === "run_action" &&
+            (c.args.action as { type: string; name?: string }).type === "createBranch" &&
+            (c.args.action as { type: string; name?: string }).name === "topic",
+        ),
+      ).toBe(true),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Rebase" }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.cmd === "run_action" &&
+            (c.args.action as { type: string; target?: string }).type === "rebaseOnto" &&
+            (c.args.action as { type: string; target?: string }).target === "origin/main",
+        ),
+      ).toBe(true),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Delete feature" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "delete_branches")?.args).toEqual({
+        path: "/src/repo",
+        branches: ["feature"],
+        allowUnmerged: true,
+      }),
+    );
+  });
+
+  it("shows an abort banner when a git operation is in progress", async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend();
+    render(
+      <RepoDetailPanel
+        path="/src/repo"
+        summary={{ ...summary, operation: "rebase" }}
+        tab="changes"
+        onTabChange={() => {}}
+        onBranchChange={() => {}}
+        onClose={() => {}}
+        onSettingsSaved={() => {}}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Abort rebase" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "run_action")?.args).toEqual({
+        path: "/src/repo",
+        action: { type: "abortOperation" },
+        runId: null,
+      }),
+    );
   });
 });

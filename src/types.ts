@@ -16,13 +16,21 @@ export interface RepoSummary {
   hasRemotes: boolean;
 }
 
+export type PullStrategy = "fastForwardOnly" | "rebase" | "merge";
+
 export type Action =
   | { type: "checkoutDefault" }
-  | { type: "pull" }
-  | { type: "stash" }
-  | { type: "commit"; message: string }
+  | { type: "pull"; strategy?: PullStrategy }
+  | { type: "switchBranch"; branch: string }
+  | { type: "createBranch"; name: string; from?: string | null }
+  | { type: "rebaseOnto"; target: string; allowConflicts?: boolean }
+  | { type: "mergeBranch"; target: string; allowConflicts?: boolean }
+  | { type: "abortOperation" }
+  | { type: "stash"; message?: string | null; includeUntracked?: boolean }
+  | { type: "commit"; message: string; includeUntracked?: boolean; stagedOnly?: boolean }
   | { type: "rebaseFork" }
   | { type: "push"; plan: PushPlan }
+  | { type: "pushBranch"; branch?: string | null; setUpstream?: boolean }
   | { type: "fetch" }
   | { type: "syncDefaultBranch" }
   | { type: "renameBranch"; remote: string; from: string; to: string }

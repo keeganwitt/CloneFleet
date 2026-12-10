@@ -40,7 +40,7 @@ use health::RepoHealth;
 use inactive::{CloneActivity, CloneReview};
 use remote_health::{RemoteCheck, RemoteInfo};
 use store::{BranchSettings, Config};
-use unpushed::UnpushedReport;
+use unpushed::{StashEntry, UnpushedReport};
 use workspace::WorkspaceView;
 
 const MAX_CONCURRENT_REPOS: usize = 8;
@@ -350,6 +350,71 @@ async fn list_changes(
 }
 
 #[tauri::command]
+async fn stage_files(
+    path: PathBuf,
+    files: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    changes::stage_files(git, &files)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn unstage_files(
+    path: PathBuf,
+    files: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    changes::unstage_files(git, &files)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stage_all(
+    path: PathBuf,
+    include_untracked: bool,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    changes::stage_all(git, include_untracked)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn discard_changes(
+    path: PathBuf,
+    files: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    changes::discard_changes(git, &files)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn push_branches(
+    path: PathBuf,
+    branches: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<CleanupResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    fork::push_branches(git, &branches)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn analyze_branches(
     path: PathBuf,
     fetch: bool,
@@ -438,6 +503,59 @@ async fn drop_stashes(
     let git = state.git(&path)?;
     let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
     unpushed::drop_stashes(git, &stashes)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_stashes(
+    path: PathBuf,
+    state: State<'_, AppState>,
+) -> Result<Vec<StashEntry>, String> {
+    let mut git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    unpushed::list_stashes(&mut git)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stash_diff(
+    path: PathBuf,
+    sha: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<FileDiff>, String> {
+    let mut git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    unpushed::stash_diff(&mut git, &sha)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stash_apply(
+    path: PathBuf,
+    sha: String,
+    pop: bool,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    unpushed::stash_apply(git, &sha, pop)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stash_branch(
+    path: PathBuf,
+    sha: String,
+    branch: String,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    unpushed::stash_branch(git, &sha, &branch)
         .await
         .map_err(|e| e.to_string())
 }
@@ -638,6 +756,11 @@ pub fn run() {
             run_action,
             cancel_run,
             list_changes,
+            stage_files,
+            unstage_files,
+            stage_all,
+            discard_changes,
+            push_branches,
             analyze_branches,
             delete_branches,
             remove_worktrees,
@@ -645,6 +768,10 @@ pub fn run() {
             delete_artifacts,
             analyze_unpushed,
             drop_stashes,
+            list_stashes,
+            stash_diff,
+            stash_apply,
+            stash_branch,
             list_branch_names,
             get_branch_settings,
             set_branch_settings,

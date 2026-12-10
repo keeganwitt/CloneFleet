@@ -36,25 +36,47 @@ function label(change: FileChange): string {
 interface Props {
   path: string;
   summary: RepoSummary | undefined;
+  refreshKey?: number;
   selected?: FileChange;
+  busy?: boolean;
   onSelect?: (change: FileChange) => void;
+  onStage?: (change: FileChange) => void;
+  onUnstage?: (change: FileChange) => void;
+  onDiscard?: (change: FileChange) => void;
+  onChangesLoaded?: (changes: FileChange[]) => void;
 }
 
 type Loaded = { changes: FileChange[] } | { error: string };
 
-export function ChangesPanel({ path, summary, selected, onSelect }: Props) {
+export function ChangesPanel({
+  path,
+  summary,
+  refreshKey = 0,
+  selected,
+  busy = false,
+  onSelect,
+  onStage,
+  onUnstage,
+  onDiscard,
+  onChangesLoaded,
+}: Props) {
   const [loaded, setLoaded] = useState<Loaded>();
 
   useEffect(() => {
     let cancelled = false;
     api.listChanges(path).then(
-      (changes) => !cancelled && setLoaded({ changes: sortChanges(changes) }),
+      (changes) => {
+        if (cancelled) return;
+        const sorted = sortChanges(changes);
+        setLoaded({ changes: sorted });
+        onChangesLoaded?.(sorted);
+      },
       (error) => !cancelled && setLoaded({ error: String(error) }),
     );
     return () => {
       cancelled = true;
     };
-  }, [path, summary]);
+  }, [path, summary, refreshKey, onChangesLoaded]);
 
   if (!loaded) return <p className="muted">Loading changes…</p>;
   if ("error" in loaded) return <p className="error">{loaded.error}</p>;
@@ -66,6 +88,8 @@ export function ChangesPanel({ path, summary, selected, onSelect }: Props) {
       {loaded.changes.slice(0, MAX_SHOWN).map((change) => {
         const badge = BADGES[change.kind];
         const stage = stageLabel(change);
+        const canStage = change.unstaged || change.kind === "untracked";
+        const canUnstage = change.staged;
         return (
           <li
             key={`${change.kind}:${change.path}`}
@@ -86,6 +110,37 @@ export function ChangesPanel({ path, summary, selected, onSelect }: Props) {
               <code>{label(change)}</code>
             )}
             {stage && <span className="muted">{stage}</span>}
+            {(onStage || onUnstage || onDiscard) && (
+              <span className="change-actions">
+                {onStage && canStage && (
+                  <button
+                    disabled={busy}
+                    aria-label={`Stage ${change.path}`}
+                    onClick={() => onStage(change)}
+                  >
+                    Stage
+                  </button>
+                )}
+                {onUnstage && canUnstage && (
+                  <button
+                    disabled={busy}
+                    aria-label={`Unstage ${change.path}`}
+                    onClick={() => onUnstage(change)}
+                  >
+                    Unstage
+                  </button>
+                )}
+                {onDiscard && change.kind !== "conflicted" && (
+                  <button
+                    disabled={busy}
+                    aria-label={`Discard ${change.path}`}
+                    onClick={() => onDiscard(change)}
+                  >
+                    Discard
+                  </button>
+                )}
+              </span>
+            )}
           </li>
         );
       })}
