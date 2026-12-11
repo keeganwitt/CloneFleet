@@ -317,6 +317,7 @@ pub async fn resolve_conflict(
         return Ok(ActionResult {
             outcome: Outcome::failed(format!("Invalid file path: {file}")),
             follow_up: None,
+            undo: None,
             commands: git.into_log(),
         });
     };
@@ -329,6 +330,7 @@ pub async fn resolve_conflict(
         return Ok(ActionResult {
             outcome: Outcome::failed(format!("Could not save {file}: {error}")),
             follow_up: None,
+            undo: None,
             commands: git.into_log(),
         });
     }
@@ -337,6 +339,7 @@ pub async fn resolve_conflict(
         return Ok(ActionResult {
             outcome: Outcome::succeeded(format!("Saved {file}")),
             follow_up: None,
+            undo: None,
             commands: git.into_log(),
         });
     }
@@ -350,6 +353,7 @@ pub async fn resolve_conflict(
     Ok(ActionResult {
         outcome,
         follow_up: None,
+        undo: None,
         commands: git.into_log(),
     })
 }
@@ -370,6 +374,7 @@ pub async fn resolve_conflict_side(
         return Ok(ActionResult {
             outcome: Outcome::failed(format!("Invalid file path: {file}")),
             follow_up: None,
+            undo: None,
             commands: git.into_log(),
         });
     }
@@ -382,6 +387,7 @@ pub async fn resolve_conflict_side(
         return Ok(ActionResult {
             outcome: Outcome::failed(failure_message(&checked)),
             follow_up: None,
+            undo: None,
             commands: git.into_log(),
         });
     }
@@ -398,6 +404,7 @@ pub async fn resolve_conflict_side(
     Ok(ActionResult {
         outcome,
         follow_up: None,
+        undo: None,
         commands: git.into_log(),
     })
 }

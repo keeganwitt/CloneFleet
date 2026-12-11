@@ -486,7 +486,7 @@ function App() {
               />
             )}
 
-            {page.kind === "activity" && <ActivityView />}
+            {page.kind === "activity" && <ActivityView onRepoChanged={(path) => changed([path])} />}
 
             {page.kind === "remotes" && (
               <RemotesView key={toolPaths.join("\n")} paths={toolPaths} runJobs={runJobs} />

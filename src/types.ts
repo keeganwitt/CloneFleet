@@ -93,9 +93,17 @@ export interface CommandRecord {
   stderr: string;
 }
 
+export type UndoAction =
+  | { type: "restoreBranches"; branches: { name: string; sha: string }[] }
+  | { type: "restoreStashes"; stashes: { sha: string; message: string }[] }
+  | { type: "restoreRemoteUrl"; remote: string; previousUrl: string; expectedUrl: string }
+  | { type: "switchBranchBack"; previousBranch: string; expectedBranch: string }
+  | { type: "renameBranchBack"; remote: string; from: string; to: string };
+
 export interface ActionResult {
   outcome: Outcome;
   followUp: Action | null;
+  undo?: UndoAction | null;
   commands: CommandRecord[];
 }
 
@@ -147,6 +155,7 @@ export type ItemOutcome = Outcome & { item: string };
 
 export interface CleanupResult {
   items: ItemOutcome[];
+  undo?: UndoAction | null;
   commands: CommandRecord[];
 }
 

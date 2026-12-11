@@ -199,7 +199,7 @@ export function UnpushedView({
           let items: ItemOutcome[];
           try {
             const result = await run(repo, names);
-            recordAction(repo, action, summarizeItems(result.items), result.commands);
+            recordAction(repo, action, summarizeItems(result.items), result.commands, result.undo);
             items = result.items;
           } catch (error) {
             items = names.map((item) => ({ item, status: "failed", message: errorMessage(error) }));

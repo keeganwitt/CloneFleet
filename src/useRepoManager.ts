@@ -133,7 +133,13 @@ export function useRepoManager() {
               commands: [],
             };
           }
-          recordAction(path, ACTION_LABELS[action.type], result.outcome, result.commands);
+          recordAction(
+            path,
+            ACTION_LABELS[action.type],
+            result.outcome,
+            result.commands,
+            result.undo,
+          );
           dispatch({ type: "actionFinished", path, result });
           await refreshSummary(path);
           return result.outcome;

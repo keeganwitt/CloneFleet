@@ -314,6 +314,7 @@ pub async fn push_branches(mut git: Git, branches: &[String]) -> Result<CleanupR
     }
     Ok(CleanupResult {
         items,
+        undo: None,
         commands: git.into_log(),
     })
 }

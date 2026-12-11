@@ -8,6 +8,7 @@ use crate::cleanup::{CleanupResult, ItemOutcome};
 use crate::diff::{FileDiff, build_file_diffs};
 use crate::git::{Git, GitError, failure_message};
 use crate::status::repo_status;
+use crate::undo::{RestorableStash, UndoAction};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -124,10 +125,15 @@ pub async fn drop_stashes(mut git: Git, shas: &[String]) -> Result<CleanupResult
     targets.sort_by_key(|stash| std::cmp::Reverse(stash.index));
 
     let mut items = Vec::with_capacity(shas.len());
+    let mut restorable = Vec::new();
     for stash in targets {
         let reference = format!("stash@{{{}}}", stash.index);
         let dropped = git.run(&["stash", "drop", "--quiet", &reference]).await?;
         let outcome = if dropped.success() {
+            restorable.push(RestorableStash {
+                sha: stash.sha.clone(),
+                message: stash.message.clone(),
+            });
             Outcome::succeeded(format!(
                 "Dropped {} ({})",
                 stash.message,
@@ -151,6 +157,9 @@ pub async fn drop_stashes(mut git: Git, shas: &[String]) -> Result<CleanupResult
     }
     Ok(CleanupResult {
         items,
+        undo: (!restorable.is_empty()).then_some(UndoAction::RestoreStashes {
+            stashes: restorable,
+        }),
         commands: git.into_log(),
     })
 }
@@ -159,6 +168,7 @@ fn stash_action_result(outcome: Outcome, git: Git) -> ActionResult {
     ActionResult {
         outcome,
         follow_up: None,
+        undo: None,
         commands: git.into_log(),
     }
 }

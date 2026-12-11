@@ -187,6 +187,7 @@ export function CleanupView({ paths, initialCategory, onChanged, onOpenBranch }:
                   kind === "branch" ? "Delete branches" : "Remove worktrees",
                   summarizeItems(result.items),
                   result.commands,
+                  result.undo,
                 );
                 outcomes.push(...result.items);
               } catch (error) {

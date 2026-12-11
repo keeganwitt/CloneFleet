@@ -2,6 +2,7 @@ use serde::Serialize;
 
 use crate::actions::{FailureReason, Outcome, SkipReason, classify_failure};
 use crate::git::{Git, GitError, failure_message};
+use crate::undo::UndoAction;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -142,27 +143,47 @@ pub async fn check_remotes(git: &mut Git) -> Result<Vec<RemoteCheck>, GitError> 
     Ok(checks)
 }
 
-pub async fn set_remote_url(git: &mut Git, remote: &str, url: &str) -> Result<Outcome, GitError> {
+pub async fn set_remote_url_with_undo(
+    git: &mut Git,
+    remote: &str,
+    url: &str,
+) -> Result<(Outcome, Option<UndoAction>), GitError> {
     let url = url.trim();
     if remote.starts_with('-') || url.starts_with('-') || url.is_empty() {
-        return Ok(Outcome::failed("Invalid remote name or URL"));
+        return Ok((Outcome::failed("Invalid remote name or URL"), None));
     }
     let remotes = list_remotes(git).await?;
     let Some(current) = remotes.iter().find(|r| r.name == remote) else {
-        return Ok(Outcome::skipped(
-            SkipReason::NotFound,
-            format!("No remote named {remote}"),
+        return Ok((
+            Outcome::skipped(SkipReason::NotFound, format!("No remote named {remote}")),
+            None,
         ));
     };
     if current.fetch_url == url {
-        return Ok(Outcome::succeeded(format!("{remote} already uses {url}")));
+        return Ok((
+            Outcome::succeeded(format!("{remote} already uses {url}")),
+            None,
+        ));
     }
     let updated = git.run(&["remote", "set-url", remote, url]).await?;
     Ok(if updated.success() {
-        Outcome::succeeded(format!("{remote}: {} → {url}", current.fetch_url))
+        let undo = UndoAction::RestoreRemoteUrl {
+            remote: remote.to_string(),
+            previous_url: current.fetch_url.clone(),
+            expected_url: url.to_string(),
+        };
+        (
+            Outcome::succeeded(format!("{remote}: {} → {url}", current.fetch_url)),
+            Some(undo),
+        )
     } else {
-        Outcome::failed(failure_message(&updated))
+        (Outcome::failed(failure_message(&updated)), None)
     })
+}
+
+#[cfg(test)]
+pub async fn set_remote_url(git: &mut Git, remote: &str, url: &str) -> Result<Outcome, GitError> {
+    Ok(set_remote_url_with_undo(git, remote, url).await?.0)
 }
 
 #[cfg(test)]
