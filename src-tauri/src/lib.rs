@@ -21,6 +21,7 @@ mod status;
 mod store;
 #[cfg(test)]
 mod test_support;
+mod undo;
 mod unpushed;
 mod workspace;
 
@@ -46,6 +47,7 @@ use maintenance::SubmoduleInfo;
 use rebase::{RebaseCommit, RebasePlanEntry};
 use remote_health::{RemoteCheck, RemoteInfo};
 use store::{BranchSettings, Config};
+use undo::UndoAction;
 use unpushed::{StashEntry, UnpushedReport};
 use workspace::WorkspaceView;
 
@@ -336,6 +338,17 @@ async fn run_action(
         return Ok(actions::cancelled());
     }
     Ok(actions::run_action(git, &action).await)
+}
+
+#[tauri::command]
+async fn undo_action(
+    path: PathBuf,
+    undo: UndoAction,
+    state: State<'_, AppState>,
+) -> Result<ActionResult, String> {
+    let git = state.git(&path)?;
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    Ok(undo::run_undo(git, &undo).await)
 }
 
 #[tauri::command]
@@ -850,6 +863,7 @@ pub fn run() {
             restore_excluded,
             repo_summary,
             run_action,
+            undo_action,
             cancel_run,
             list_changes,
             stage_files,

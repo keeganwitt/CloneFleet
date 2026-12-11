@@ -830,6 +830,10 @@ details.cleanup-banner {
   cursor: pointer;
 }
 
+.activity-undo {
+  margin-left: auto;
+}
+
 .activity-log pre {
   margin: 4px 0 4px 16px;
   white-space: pre-wrap;

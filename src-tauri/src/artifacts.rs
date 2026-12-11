@@ -587,6 +587,7 @@ pub async fn delete(
     }
     Ok(CleanupResult {
         items,
+        undo: None,
         commands: git.into_log(),
     })
 }

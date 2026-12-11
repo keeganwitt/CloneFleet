@@ -8,6 +8,7 @@ use crate::remotes::{fetch_all, rename_branch, sync_default_branch};
 use crate::status::{
     InProgressOperation, RepoStatus, default_branch, detect_operation, repo_status,
 };
+use crate::undo::UndoAction;
 
 pub const STASH_MESSAGE: &str = "Stashed by CloneFleet";
 
@@ -213,6 +214,8 @@ impl Outcome {
 pub struct ActionResult {
     pub outcome: Outcome,
     pub follow_up: Option<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo: Option<UndoAction>,
     pub commands: Vec<CommandRecord>,
 }
 
@@ -249,16 +252,22 @@ pub fn cancelled() -> ActionResult {
     ActionResult {
         outcome: Outcome::skipped(SkipReason::Cancelled, "Cancelled before it started"),
         follow_up: None,
+        undo: None,
         commands: Vec::new(),
     }
 }
 
 pub async fn run_action(mut git: Git, action: &Action) -> ActionResult {
-    let alone = |outcome: Result<Outcome, GitError>| outcome.map(|o| (o, None));
-    let (outcome, follow_up) = match action {
-        Action::CheckoutDefault => alone(checkout_default(&mut git).await),
+    let alone = |outcome: Result<Outcome, GitError>| outcome.map(|o| (o, None, None));
+    let with_undo = |outcome: Result<(Outcome, Option<UndoAction>), GitError>| {
+        outcome.map(|(o, u)| (o, None, u))
+    };
+    let with_follow_up =
+        |outcome: Result<(Outcome, Option<Action>), GitError>| outcome.map(|(o, f)| (o, f, None));
+    let (outcome, follow_up, undo) = match action {
+        Action::CheckoutDefault => with_undo(checkout_default(&mut git).await),
         Action::Pull { strategy } => alone(pull(&mut git, *strategy).await),
-        Action::SwitchBranch { branch } => alone(switch_branch(&mut git, branch).await),
+        Action::SwitchBranch { branch } => with_undo(switch_branch(&mut git, branch).await),
         Action::CreateBranch { name, from } => {
             alone(create_branch(&mut git, name, from.as_deref()).await)
         }
@@ -286,27 +295,41 @@ pub async fn run_action(mut git: Git, action: &Action) -> ActionResult {
             include_untracked,
             staged_only,
         } => alone(commit(&mut git, message, *include_untracked, *staged_only).await),
-        Action::RebaseFork => rebase_fork(&mut git)
-            .await
-            .map(|(outcome, plan)| (outcome, plan.map(|plan| Action::Push { plan }))),
+        Action::RebaseFork => with_follow_up(
+            rebase_fork(&mut git)
+                .await
+                .map(|(outcome, plan)| (outcome, plan.map(|plan| Action::Push { plan }))),
+        ),
         Action::Push { plan } => alone(push(&mut git, plan).await),
         Action::PushBranch {
             branch,
             set_upstream,
         } => alone(push_branch(&mut git, branch.as_deref(), *set_upstream).await),
-        Action::Fetch => fetch_all(&mut git).await,
-        Action::SyncDefaultBranch => sync_default_branch(&mut git).await,
+        Action::Fetch => with_follow_up(fetch_all(&mut git).await),
+        Action::SyncDefaultBranch => with_follow_up(sync_default_branch(&mut git).await),
         Action::SetRemoteUrl { remote, url } => {
-            alone(crate::remote_health::set_remote_url(&mut git, remote, url).await)
+            with_undo(crate::remote_health::set_remote_url_with_undo(&mut git, remote, url).await)
         }
-        Action::RenameBranch { remote, from, to } => {
-            alone(rename_branch(&mut git, remote, from, to).await)
-        }
+        Action::RenameBranch { remote, from, to } => with_undo(
+            rename_branch(&mut git, remote, from, to)
+                .await
+                .map(|outcome| {
+                    let undo = matches!(outcome, Outcome::Succeeded { .. }).then(|| {
+                        UndoAction::RenameBranchBack {
+                            remote: remote.clone(),
+                            from: from.clone(),
+                            to: to.clone(),
+                        }
+                    });
+                    (outcome, undo)
+                }),
+        ),
     }
-    .unwrap_or_else(|e| (Outcome::failed(e.to_string()), None));
+    .unwrap_or_else(|e| (Outcome::failed(e.to_string()), None, None));
     ActionResult {
         outcome,
         follow_up,
+        undo,
         commands: git.into_log(),
     }
 }
@@ -328,26 +351,36 @@ pub(crate) fn plural(count: u32, noun: &str) -> String {
     }
 }
 
-async fn checkout_default(git: &mut Git) -> Result<Outcome, GitError> {
+async fn checkout_default(git: &mut Git) -> Result<(Outcome, Option<UndoAction>), GitError> {
     let status = repo_status(git).await?;
     if let Some(blocked) = blocked_by_operation(&status) {
-        return Ok(blocked);
+        return Ok((blocked, None));
     }
     let Some(default) = default_branch(git).await? else {
-        return Ok(Outcome::skipped(
-            SkipReason::NoDefaultBranch,
-            "Could not determine the default branch",
+        return Ok((
+            Outcome::skipped(
+                SkipReason::NoDefaultBranch,
+                "Could not determine the default branch",
+            ),
+            None,
         ));
     };
     let tree = &status.working_tree;
-    if tree.branch.as_deref() == Some(default.name.as_str()) {
-        return Ok(Outcome::succeeded(format!("Already on {}", default.name)));
+    let previous = tree.branch.clone();
+    if previous.as_deref() == Some(default.name.as_str()) {
+        return Ok((
+            Outcome::succeeded(format!("Already on {}", default.name)),
+            None,
+        ));
     }
     let dirty = tree.tracked_changes + tree.conflicts;
     if dirty > 0 {
-        return Ok(Outcome::skipped(
-            SkipReason::UncommittedChanges,
-            format!("{} with uncommitted changes", plural(dirty, "file")),
+        return Ok((
+            Outcome::skipped(
+                SkipReason::UncommittedChanges,
+                format!("{} with uncommitted changes", plural(dirty, "file")),
+            ),
+            None,
         ));
     }
 
@@ -362,16 +395,23 @@ async fn checkout_default(git: &mut Git) -> Result<Outcome, GitError> {
         git.run(&["switch", "--create", &default.name, "--track", &tracking])
             .await?
     } else {
-        return Ok(Outcome::failed(format!(
-            "Branch {} does not exist",
-            default.name
-        )));
+        return Ok((
+            Outcome::failed(format!("Branch {} does not exist", default.name)),
+            None,
+        ));
     };
 
     Ok(if switch.success() {
-        Outcome::succeeded(format!("Switched to {}", default.name))
+        let undo = previous.map(|previous_branch| UndoAction::SwitchBranchBack {
+            previous_branch,
+            expected_branch: default.name.clone(),
+        });
+        (
+            Outcome::succeeded(format!("Switched to {}", default.name)),
+            undo,
+        )
     } else {
-        Outcome::failed(failure_message(&switch))
+        (Outcome::failed(failure_message(&switch)), None)
     })
 }
 
@@ -445,30 +485,41 @@ async fn pull(git: &mut Git, strategy: PullStrategy) -> Result<Outcome, GitError
     Ok(Outcome::succeeded(message))
 }
 
-async fn switch_branch(git: &mut Git, branch: &str) -> Result<Outcome, GitError> {
+async fn switch_branch(
+    git: &mut Git,
+    branch: &str,
+) -> Result<(Outcome, Option<UndoAction>), GitError> {
     let branch = branch.trim();
     if branch.is_empty() || branch.starts_with('-') {
-        return Ok(Outcome::failed("A valid branch name is required"));
+        return Ok((Outcome::failed("A valid branch name is required"), None));
     }
     let status = repo_status(git).await?;
     if let Some(blocked) = blocked_by_operation(&status) {
-        return Ok(blocked);
+        return Ok((blocked, None));
     }
-    if status.working_tree.branch.as_deref() == Some(branch) {
-        return Ok(Outcome::succeeded(format!("Already on {branch}")));
+    let previous = status.working_tree.branch.clone();
+    if previous.as_deref() == Some(branch) {
+        return Ok((Outcome::succeeded(format!("Already on {branch}")), None));
     }
     let dirty = status.working_tree.tracked_changes + status.working_tree.conflicts;
     if dirty > 0 {
-        return Ok(Outcome::skipped(
-            SkipReason::UncommittedChanges,
-            format!("{} with uncommitted changes", plural(dirty, "file")),
+        return Ok((
+            Outcome::skipped(
+                SkipReason::UncommittedChanges,
+                format!("{} with uncommitted changes", plural(dirty, "file")),
+            ),
+            None,
         ));
     }
     let switched = git.run(&["switch", branch]).await?;
     Ok(if switched.success() {
-        Outcome::succeeded(format!("Switched to {branch}"))
+        let undo = previous.map(|previous_branch| UndoAction::SwitchBranchBack {
+            previous_branch,
+            expected_branch: branch.to_string(),
+        });
+        (Outcome::succeeded(format!("Switched to {branch}")), undo)
     } else {
-        Outcome::failed(failure_message(&switched))
+        (Outcome::failed(failure_message(&switched)), None)
     })
 }
 

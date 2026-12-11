@@ -4,22 +4,52 @@ import {
   commandText,
   entryFailed,
   formatLog,
+  markUndone,
   matchesLogSearch,
+  recordAction,
   useActivityLog,
+  type LogEntry,
 } from "../activityLog";
 import { api } from "../api";
 import { basename } from "../format";
 
 const MAX_SHOWN = 500;
 
-export function ActivityView() {
+interface Props {
+  onRepoChanged?: (repo: string) => void;
+}
+
+export function ActivityView({ onRepoChanged }: Props = {}) {
   const entries = useActivityLog();
   const [search, setSearch] = useState("");
   const [failuresOnly, setFailuresOnly] = useState(false);
   const [notice, setNotice] = useState<string>();
+  const [undoingId, setUndoingId] = useState<number>();
   const shown = entries.filter(
     (entry) => (!failuresOnly || entryFailed(entry)) && matchesLogSearch(entry, search),
   );
+
+  const handleUndo = async (entry: LogEntry) => {
+    if (!entry.undo || entry.undone || undoingId !== undefined) return;
+    setUndoingId(entry.id);
+    setNotice(undefined);
+    try {
+      const result = await api.undoAction(entry.repo, entry.undo);
+      recordAction(entry.repo, `Undo: ${entry.label}`, result.outcome, result.commands);
+      if (result.outcome.status === "succeeded") {
+        markUndone(entry.id);
+        onRepoChanged?.(entry.repo);
+      } else {
+        setNotice(`${basename(entry.repo)}: ${result.outcome.message}`);
+      }
+    } catch (error) {
+      setNotice(
+        `${basename(entry.repo)}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      setUndoingId(undefined);
+    }
+  };
 
   const saveLog = async () => {
     try {
@@ -99,6 +129,24 @@ export function ActivityView() {
                   <strong title={entry.repo}>{basename(entry.repo)}</strong>
                   <span>{entry.label}</span>
                   <span className={`outcome-${entry.status}`}>{entry.message}</span>
+                  {entry.undo &&
+                    (entry.undone ? (
+                      <span className="muted activity-undo">Undone</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="link activity-undo"
+                        disabled={undoingId !== undefined}
+                        aria-label={`Undo ${entry.label} in ${basename(entry.repo)}`}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          void handleUndo(entry);
+                        }}
+                      >
+                        {undoingId === entry.id ? "Undoing…" : "Undo"}
+                      </button>
+                    ))}
                 </summary>
                 {entry.commands.length === 0 ? (
                   <p className="muted">No git commands ran.</p>

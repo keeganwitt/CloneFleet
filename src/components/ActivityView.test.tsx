@@ -1,7 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearLog, recordAction } from "../activityLog";
 import { ActivityView } from "./ActivityView";
 
@@ -76,5 +76,44 @@ describe("ActivityView", () => {
       "$ git pull --ff-only  (exit 1)\n    Not possible to fast-forward",
     );
     await waitFor(() => expect(calls.map((c) => c.cmd)).toContain("plugin:dialog|save"));
+  });
+
+  it("undoes reversible actions, marks them undone, and refreshes the repo", async () => {
+    const user = userEvent.setup();
+    const onRepoChanged = vi.fn();
+    const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+    mockIPC((cmd, payload) => {
+      const args = (payload ?? {}) as Record<string, unknown>;
+      calls.push({ cmd, args });
+      if (cmd === "undo_action") {
+        return {
+          outcome: { status: "succeeded", message: "Restored branch feature" },
+          followUp: null,
+          commands: [
+            { args: ["branch", "feature", "abc123"], exitCode: 0, stdout: "", stderr: "" },
+          ],
+        };
+      }
+      throw new Error(`unexpected ${cmd}`);
+    });
+    recordAction(
+      "/src/api",
+      "Delete branch",
+      { status: "succeeded", message: "Deleted feature (was abc123)" },
+      [{ args: ["branch", "-D", "feature"], exitCode: 0, stdout: "", stderr: "" }],
+      { type: "restoreBranches", branches: [{ name: "feature", sha: "abc123" }] },
+    );
+
+    render(<ActivityView onRepoChanged={onRepoChanged} />);
+    await user.click(screen.getByRole("button", { name: "Undo Delete branch in api" }));
+
+    await waitFor(() => expect(onRepoChanged).toHaveBeenCalledWith("/src/api"));
+    expect(calls.find((c) => c.cmd === "undo_action")?.args).toEqual({
+      path: "/src/api",
+      undo: { type: "restoreBranches", branches: [{ name: "feature", sha: "abc123" }] },
+    });
+    expect(screen.getByText("Undone")).toBeInTheDocument();
+    expect(screen.getByText("Undo: Delete branch")).toBeInTheDocument();
+    expect(screen.getByText("Restored branch feature")).toBeInTheDocument();
   });
 });

@@ -474,6 +474,7 @@ pub async fn trash_clone(
             item: git.repo().display().to_string(),
             outcome,
         }],
+        undo: None,
         commands: git.into_log(),
     })
 }

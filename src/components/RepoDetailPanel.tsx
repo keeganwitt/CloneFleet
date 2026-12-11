@@ -678,7 +678,7 @@ function StashesTab({
     try {
       const result = await api.dropStashes(path, [stash.sha]);
       const summaryOutcome = summarizeItems(result.items);
-      recordAction(path, "Drop stash", summaryOutcome, result.commands);
+      recordAction(path, "Drop stash", summaryOutcome, result.commands, result.undo);
       setFeedback(result.items[0] ?? summaryOutcome);
       if (selectedSha === stash.sha) setSelectedSha(undefined);
       setRefreshKey((k) => k + 1);
@@ -880,7 +880,7 @@ function BranchesTab({
     setFeedback(undefined);
     try {
       const result = await work();
-      recordAction(path, label, result.outcome, result.commands);
+      recordAction(path, label, result.outcome, result.commands, result.undo);
       setFeedback(result.outcome);
       setRefreshKey((k) => k + 1);
       onChanged();
@@ -931,7 +931,7 @@ function BranchesTab({
     try {
       const result = await api.deleteBranches(path, [info.name], unmerged);
       const summaryOutcome = summarizeItems(result.items);
-      recordAction(path, "Delete branch", summaryOutcome, result.commands);
+      recordAction(path, "Delete branch", summaryOutcome, result.commands, result.undo);
       setFeedback(result.items[0] ?? summaryOutcome);
       if (branch === info.name) onBranchChange(undefined);
       setRefreshKey((k) => k + 1);

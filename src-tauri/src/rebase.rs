@@ -88,6 +88,7 @@ fn result(outcome: Outcome, git: Git) -> ActionResult {
     ActionResult {
         outcome,
         follow_up: None,
+        undo: None,
         commands: git.into_log(),
     }
 }

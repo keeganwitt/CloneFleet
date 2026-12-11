@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::actions::{Outcome, SkipReason};
 use crate::branches::{Protection, RepoContext, merge_evidence, worktree_dirty};
 use crate::git::{CommandRecord, Git, GitError, failure_message};
+use crate::undo::{RestorableBranch, UndoAction};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +19,8 @@ pub struct ItemOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct CleanupResult {
     pub items: Vec<ItemOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo: Option<UndoAction>,
     pub commands: Vec<CommandRecord>,
 }
 
@@ -50,26 +53,34 @@ async fn delete_one_branch(
     context: &RepoContext,
     name: &str,
     allow_unmerged: bool,
-) -> Result<Outcome, GitError> {
+) -> Result<(Outcome, Option<RestorableBranch>), GitError> {
     let Some(branch) = context.branches.iter().find(|b| b.name == name) else {
-        return Ok(Outcome::skipped(
-            SkipReason::NotFound,
-            format!("{name} no longer exists"),
+        return Ok((
+            Outcome::skipped(SkipReason::NotFound, format!("{name} no longer exists")),
+            None,
         ));
     };
     if let Some(protection) = context.protection(name) {
-        return Ok(Outcome::skipped(
-            SkipReason::Protected,
-            protection_message(name, protection, context),
+        return Ok((
+            Outcome::skipped(
+                SkipReason::Protected,
+                protection_message(name, protection, context),
+            ),
+            None,
         ));
     }
     if !allow_unmerged && merge_evidence(git, name, &context.bases).await?.is_none() {
-        return Ok(Outcome::skipped(
-            SkipReason::NotMerged,
-            format!("{name} is not merged"),
+        return Ok((
+            Outcome::skipped(SkipReason::NotMerged, format!("{name} is not merged")),
+            None,
         ));
     }
-    force_delete_branch(git, name, &branch.sha).await
+    let outcome = force_delete_branch(git, name, &branch.sha).await?;
+    let restorable = matches!(outcome, Outcome::Succeeded { .. }).then(|| RestorableBranch {
+        name: name.to_string(),
+        sha: branch.sha.clone(),
+    });
+    Ok((outcome, restorable))
 }
 
 pub async fn delete_branches(
@@ -79,10 +90,14 @@ pub async fn delete_branches(
 ) -> Result<CleanupResult, GitError> {
     let context = RepoContext::load(&mut git).await?;
     let mut items = Vec::with_capacity(names.len());
+    let mut restorable = Vec::new();
     for name in names {
-        let outcome = delete_one_branch(&mut git, &context, name, allow_unmerged)
+        let (outcome, branch) = delete_one_branch(&mut git, &context, name, allow_unmerged)
             .await
-            .unwrap_or_else(|e| Outcome::failed(e.to_string()));
+            .unwrap_or_else(|e| (Outcome::failed(e.to_string()), None));
+        if let Some(branch) = branch {
+            restorable.push(branch);
+        }
         items.push(ItemOutcome {
             item: name.clone(),
             outcome,
@@ -90,6 +105,9 @@ pub async fn delete_branches(
     }
     Ok(CleanupResult {
         items,
+        undo: (!restorable.is_empty()).then_some(UndoAction::RestoreBranches {
+            branches: restorable,
+        }),
         commands: git.into_log(),
     })
 }
@@ -194,6 +212,7 @@ pub async fn remove_worktrees(
     }
     Ok(CleanupResult {
         items,
+        undo: None,
         commands: git.into_log(),
     })
 }

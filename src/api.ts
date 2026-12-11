@@ -26,6 +26,7 @@ import type {
   RepoSummary,
   StashEntry,
   SubmoduleInfo,
+  UndoAction,
   UnpushedReport,
   WorkspaceView,
 } from "./types";
@@ -51,6 +52,8 @@ export const api = {
   repoSummary: (path: string) => invoke<RepoSummary>("repo_summary", { path }),
   runAction: (path: string, action: Action, runId?: number) =>
     invoke<ActionResult>("run_action", { path, action, runId: runId ?? null }),
+  undoAction: (path: string, undo: UndoAction) =>
+    invoke<ActionResult>("undo_action", { path, undo }),
   cancelRun: (runId: number) => invoke<void>("cancel_run", { runId }),
   listChanges: (path: string) => invoke<FileChange[]>("list_changes", { path }),
   stageFiles: (path: string, files: string[]) =>

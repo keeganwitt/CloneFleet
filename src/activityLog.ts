@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { CommandRecord, Outcome } from "./types";
+import type { CommandRecord, Outcome, UndoAction } from "./types";
 
 export type EntryStatus = Outcome["status"];
 
@@ -11,6 +11,8 @@ export interface LogEntry {
   status: EntryStatus;
   message: string;
   commands: CommandRecord[];
+  undo?: UndoAction;
+  undone?: boolean;
 }
 
 export const MAX_ENTRIES = 2000;
@@ -28,6 +30,7 @@ export function recordAction(
   label: string,
   outcome: { status: EntryStatus; message: string },
   commands: CommandRecord[],
+  undo?: UndoAction | null,
 ) {
   if (commands.length === 0 && outcome.status !== "failed") return;
   const entry: LogEntry = {
@@ -38,8 +41,14 @@ export function recordAction(
     status: outcome.status,
     message: outcome.message,
     commands,
+    undo: undo ?? undefined,
   };
   entries = [entry, ...entries].slice(0, MAX_ENTRIES);
+  emit();
+}
+
+export function markUndone(id: number) {
+  entries = entries.map((entry) => (entry.id === id ? { ...entry, undone: true } : entry));
   emit();
 }
 
