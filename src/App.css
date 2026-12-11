@@ -259,6 +259,36 @@ input.days {
   padding-left: 20px;
 }
 
+.cleanup-banner {
+  margin: 8px 12px 0;
+  gap: 8px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+details.cleanup-banner {
+  display: block;
+}
+
+.cleanup-banner > details {
+  flex: 1;
+  min-width: 0;
+}
+
+.cleanup-banner summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.cleanup-banner-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  max-height: 180px;
+  overflow: auto;
+  display: grid;
+  gap: 4px;
+}
+
 .category-merged {
   color: var(--success);
 }
@@ -1154,6 +1184,30 @@ h3 .repo-path {
 }
 .list-filters input[type="search"] {
   width: min(220px, 100%);
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.9em;
+}
+
+.filter-chip-remove {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  line-height: 1;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.filter-chip-remove:hover {
+  color: var(--text);
 }
 
 .list-toolbar input:not([type="checkbox"]),

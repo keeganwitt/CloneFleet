@@ -17,6 +17,7 @@ import {
 import { basename, uniqueLabels } from "../format";
 import type { BranchInfo, BranchReport, ItemOutcome, WorktreeInfo } from "../types";
 import { BranchTree, TriStateCheckbox } from "./BranchTree";
+import { CleanupFeedback } from "./CleanupFeedback";
 import { CleanupToolbar } from "./CleanupToolbar";
 import { ReviewDialog } from "./ReviewDialog";
 
@@ -368,32 +369,26 @@ export function CleanupView({ paths, initialCategory, onChanged, onOpenBranch }:
           </div>
         </details>
       </div>
-      {paths.map((repo) => {
-        const report = reports[repo];
-        return report && "error" in report ? (
-          <p key={repo} className="list-message error">
-            {labels.get(repo)} · {report.error}
-          </p>
-        ) : report?.data.warnings.length ? (
-          <details key={repo} className="list-message">
-            <summary>
-              {labels.get(repo)} · {plural(report.data.warnings.length, "warning")}
-            </summary>
-            {report.data.warnings.map((warning) => (
-              <p key={warning}>{warning}</p>
-            ))}
-          </details>
-        ) : null;
-      })}
-      {Object.entries(results).map(([repo, outcomes]) => (
-        <ul className="cleanup-results" key={repo}>
-          {outcomes.map((result, index) => (
-            <li key={index} className={`outcome-${result.status}`}>
-              {result.item} · {result.message}
-            </li>
-          ))}
-        </ul>
-      ))}
+      <CleanupFeedback
+        errors={paths.flatMap((repo) => {
+          const report = reports[repo];
+          return report && "error" in report
+            ? [{ repo: labels.get(repo) ?? repo, message: report.error }]
+            : [];
+        })}
+        warnings={paths.flatMap((repo) => {
+          const report = reports[repo];
+          return report && "data" in report
+            ? report.data.warnings.map((message) => ({
+                repo: labels.get(repo) ?? repo,
+                message,
+              }))
+            : [];
+        })}
+        results={Object.values(results).flat()}
+        formatResult={(result) => `${result.item} · ${result.message}`}
+        onDismissResults={() => setResults({})}
+      />
       {grouped ? (
         <div className="list-table-scroll">
           {paths.map((repo) => {

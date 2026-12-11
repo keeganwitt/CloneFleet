@@ -2,7 +2,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { CleanupResult, CloneActivity, CloneRisks } from "../types";
+import type { CleanupResult, CloneActivity, CloneReview, CloneRisks } from "../types";
 import { InactiveView } from "./InactiveView";
 
 const DAY = 86_400;
@@ -29,7 +29,6 @@ const activity = (
   lastCommitByMeUnix: commitDaysAgo === null ? null : now - commitDaysAgo * DAY,
   lastLocalActivityUnix: activityDaysAgo === null ? null : now - activityDaysAgo * DAY,
   risks: { ...noRisks, ...risks },
-  snapshot: "review-snapshot",
   warnings: [],
 });
 
@@ -45,14 +44,25 @@ const activities: Record<string, CloneActivity> = {
   "/p/active": activity(2, 2),
 };
 
-function mockBackend({ confirmed = true }: { confirmed?: boolean } = {}) {
+function mockBackend({
+  confirmed = true,
+  onActivity,
+}: {
+  confirmed?: boolean;
+  onActivity?: (path: string) => CloneActivity | Promise<CloneActivity>;
+} = {}) {
   const calls: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC((cmd, payload) => {
     const args = (payload ?? {}) as Record<string, unknown>;
     calls.push({ cmd, args });
     switch (cmd) {
       case "clone_activity":
-        return activities[args.path as string];
+        return onActivity ? onActivity(args.path as string) : activities[args.path as string];
+      case "review_clone":
+        return {
+          risks: activities[args.path as string].risks,
+          snapshot: "review-snapshot",
+        } satisfies CloneReview;
       case "plugin:dialog|message":
         return confirmed
           ? (args.buttons as { OkCancelCustom: [string, string] }).OkCancelCustom[0]
@@ -85,9 +95,43 @@ function rowNames(): string[] {
 }
 
 describe("InactiveView", () => {
+  it("waits for Analyze before scanning and allows cancelling an in-progress scan", async () => {
+    let releaseFirst: (() => void) | undefined;
+    const calls = mockBackend({
+      onActivity: (path) =>
+        new Promise<CloneActivity>((resolve) => {
+          if (!releaseFirst) {
+            releaseFirst = () => resolve(activities[path]);
+          } else {
+            resolve(activities[path]);
+          }
+        }),
+    });
+    const user = userEvent.setup();
+    render(<InactiveView paths={paths} onRemoved={vi.fn()} />);
+
+    expect(calls).toHaveLength(0);
+    expect(
+      screen.getByText("Click Analyze to check 4 repositories for inactivity."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Analyze" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Analyze" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Analyze" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    releaseFirst?.();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Analyze" })).toBeEnabled();
+    expect(screen.getByRole("status")).toHaveTextContent(/cancelled/);
+  });
+
   it("shows clones that pass both filters, with Never for missing dates", async () => {
     mockBackend();
+    const user = userEvent.setup();
     render(<InactiveView paths={paths} onRemoved={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Analyze" }));
 
     await waitFor(() => expect(rowNames()).toEqual(["abandoned", "risky"]));
     expect(screen.getByText("2 of 4 repositories look inactive")).toBeInTheDocument();
@@ -96,7 +140,6 @@ describe("InactiveView", () => {
       screen.getByText("1 unpushed commit on detached HEAD abcdef0123 in /p/risky"),
     ).toBeInTheDocument();
 
-    const user = userEvent.setup();
     await user.click(screen.getByLabelText("Last local activity older than"));
     expect(rowNames()).toEqual(["abandoned", "risky", "reference"]);
     expect(screen.getAllByText("Never")).toHaveLength(1);
@@ -111,6 +154,7 @@ describe("InactiveView", () => {
     mockBackend();
     const user = userEvent.setup();
     render(<InactiveView paths={paths} onRemoved={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Analyze" }));
     await waitFor(() => expect(rowNames()).toEqual(["abandoned", "risky"]));
 
     await user.click(screen.getByRole("button", { name: /Last local activity/ }));
@@ -121,21 +165,29 @@ describe("InactiveView", () => {
     );
   });
 
-  it("lists what would be lost and moves confirmed clones to the Trash", async () => {
+  it("snapshots on review, lists what would be lost, and moves confirmed clones to the Trash", async () => {
     const calls = mockBackend();
     const onRemoved = vi.fn();
     const user = userEvent.setup();
     render(<InactiveView paths={paths} onRemoved={onRemoved} />);
+    await user.click(screen.getByRole("button", { name: "Analyze" }));
     await waitFor(() => expect(rowNames()).toEqual(["abandoned", "risky"]));
+    expect(calls.some((c) => c.cmd === "review_clone")).toBe(false);
 
     await user.click(screen.getByLabelText("Select all shown clones"));
     await user.click(screen.getByRole("button", { name: "Review 2 clones…" }));
     const dialog = screen.getByRole("dialog", { name: "Review clones to move to Trash" });
+    const confirmButton = within(dialog).getByRole("button", { name: "Move 2 clones to Trash" });
+    await waitFor(() => expect(confirmButton).toBeEnabled());
     expect(dialog).toHaveTextContent("Local data in 1 clone");
     expect(dialog).toHaveTextContent("Ignored files git can't restore: .env");
     expect(dialog).toHaveTextContent("1 unpushed commit on detached HEAD abcdef0123 in /p/risky");
+    expect(calls.filter((c) => c.cmd === "review_clone").map((c) => c.args.path)).toEqual([
+      "/p/abandoned",
+      "/p/risky",
+    ]);
     expect(calls.some((c) => c.cmd === "trash_clone")).toBe(false);
-    await user.click(within(dialog).getByRole("button", { name: "Move 2 clones to Trash" }));
+    await user.click(confirmButton);
 
     await waitFor(() => expect(onRemoved).toHaveBeenCalledWith(["/p/abandoned", "/p/risky"]));
     const trashed = calls.filter((c) => c.cmd === "trash_clone");
@@ -158,6 +210,7 @@ describe("InactiveView", () => {
     const onRemoved = vi.fn();
     const user = userEvent.setup();
     render(<InactiveView paths={paths} onRemoved={onRemoved} />);
+    await user.click(screen.getByRole("button", { name: "Analyze" }));
     await waitFor(() => expect(rowNames()).toEqual(["abandoned", "risky"]));
 
     await user.click(screen.getByLabelText("Select abandoned"));

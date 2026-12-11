@@ -22,7 +22,6 @@ const activity = (commitDaysAgo: number | null, activityDaysAgo: number | null):
   lastCommitByMeUnix: commitDaysAgo === null ? null : now - commitDaysAgo * DAY,
   lastLocalActivityUnix: activityDaysAgo === null ? null : now - activityDaysAgo * DAY,
   risks: noRisks,
-  snapshot: "review-snapshot",
   warnings: [],
 });
 

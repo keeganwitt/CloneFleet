@@ -53,7 +53,6 @@ pub struct CloneActivity {
     pub last_commit_by_me_unix: Option<i64>,
     pub last_local_activity_unix: Option<i64>,
     pub risks: CloneRisks,
-    pub snapshot: String,
     pub warnings: Vec<String>,
 }
 
@@ -354,7 +353,7 @@ async fn clone_snapshot(git: &mut Git) -> Result<String, GitError> {
     .map_err(std::io::Error::other)?
 }
 
-async fn review_clone(
+pub async fn review_clone(
     git: &mut Git,
     known_repos: &BTreeSet<PathBuf>,
 ) -> Result<(CloneReview, Vec<String>), GitError> {
@@ -371,7 +370,7 @@ pub async fn clone_activity(
     let identities = resolve_identities(git, extra_identities).await?;
     let last_commit_by_me_unix = last_commit_by(git, &identities).await?;
     let last_local_activity_unix = last_local_activity(git).await?;
-    let (reviewed, mut warnings) = review_clone(git, known_repos).await?;
+    let (risks, mut warnings) = clone_risks(git, known_repos).await?;
     if identities.is_empty() {
         warnings.push(
             "No git identity is configured here; set user.email or add one in Settings".into(),
@@ -381,8 +380,7 @@ pub async fn clone_activity(
         identities,
         last_commit_by_me_unix,
         last_local_activity_unix,
-        risks: reviewed.risks,
-        snapshot: reviewed.snapshot,
+        risks,
         warnings,
     })
 }

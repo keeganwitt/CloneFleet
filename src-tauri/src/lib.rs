@@ -775,6 +775,17 @@ async fn clone_activity(
 }
 
 #[tauri::command]
+async fn review_clone(path: PathBuf, state: State<'_, AppState>) -> Result<CloneReview, String> {
+    let mut git = state.git(&path)?;
+    let known = state.repos.lock().unwrap().clone();
+    let _permit = state.permits.acquire().await.map_err(|e| e.to_string())?;
+    let (review, _) = inactive::review_clone(&mut git, &known)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(review)
+}
+
+#[tauri::command]
 async fn trash_clone(
     path: PathBuf,
     reviewed: CloneReview,
@@ -872,6 +883,7 @@ pub fn run() {
             run_interactive_rebase,
             list_submodules,
             clone_activity,
+            review_clone,
             trash_clone
         ])
         .run(tauri::generate_context!())

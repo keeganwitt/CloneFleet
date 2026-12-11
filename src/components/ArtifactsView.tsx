@@ -8,6 +8,7 @@ import type { ArtifactScan } from "../useArtifactScan";
 import { useNow } from "../useNow";
 import type { Artifact, ArtifactTier, ItemOutcome } from "../types";
 import { TriStateCheckbox } from "./BranchTree";
+import { CleanupFeedback } from "./CleanupFeedback";
 import { CleanupToolbar } from "./CleanupToolbar";
 import { ReviewDialog } from "./ReviewDialog";
 
@@ -164,31 +165,25 @@ export function ArtifactsView({ paths, scans, onRescan }: Props) {
           </div>
         </details>
       </div>
-      {paths.flatMap((repo) => {
-        const scan = scans[repo];
-        if (scan?.status === "error")
-          return [
-            <p key={repo} className="list-message error">
-              {labels.get(repo)} · {scan.error}
-            </p>,
-          ];
-        return scan?.status === "loaded"
-          ? scan.report.warnings.map((warning) => (
-              <p className="list-message outcome-skipped" key={`${repo}:${warning}`}>
-                {labels.get(repo)} · {warning}
-              </p>
-            ))
-          : [];
-      })}
-      {Object.entries(results).map(([repo, outcomes]) => (
-        <ul className="cleanup-results" key={repo}>
-          {outcomes.map((result, index) => (
-            <li className={`outcome-${result.status}`} key={index}>
-              {result.message}
-            </li>
-          ))}
-        </ul>
-      ))}
+      <CleanupFeedback
+        errors={paths.flatMap((repo) => {
+          const scan = scans[repo];
+          return scan?.status === "error"
+            ? [{ repo: labels.get(repo) ?? repo, message: scan.error }]
+            : [];
+        })}
+        warnings={paths.flatMap((repo) => {
+          const scan = scans[repo];
+          return scan?.status === "loaded"
+            ? scan.report.warnings.map((message) => ({
+                repo: labels.get(repo) ?? repo,
+                message,
+              }))
+            : [];
+        })}
+        results={Object.values(results).flat()}
+        onDismissResults={() => setResults({})}
+      />
       <div className="list-table-scroll">
         <table className="cleanup-table">
           <colgroup>

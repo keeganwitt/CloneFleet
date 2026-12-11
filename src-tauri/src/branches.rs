@@ -310,6 +310,7 @@ async fn unique_commits(
         args.push("--remotes");
     }
     args.extend(bases.iter().map(String::as_str));
+    args.push("--");
     git.run_ok(&args).await.ok()?.trim().parse().ok()
 }
 

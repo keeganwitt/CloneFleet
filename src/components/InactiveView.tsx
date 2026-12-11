@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { recordAction, summarizeItems } from "../activityLog";
 import { api } from "../api";
 import { formatAge } from "../cleanup";
@@ -11,16 +11,20 @@ import {
   isInactive,
   nextInactiveSort,
 } from "../inactive";
-import type { CloneActivity, ItemOutcome } from "../types";
+import type { CloneActivity, CloneReview, ItemOutcome } from "../types";
 
+import { CleanupFeedback } from "./CleanupFeedback";
 import { CleanupToolbar } from "./CleanupToolbar";
 import { ReviewDialog } from "./ReviewDialog";
 import { TriStateCheckbox } from "./BranchTree";
 
 type RepoActivity =
+  { status: "error"; error: string } | { status: "loaded"; activity: CloneActivity };
+
+type ReviewEntry =
   | { status: "loading" }
   | { status: "error"; error: string }
-  | { status: "loaded"; activity: CloneActivity };
+  | { status: "loaded"; review: CloneReview };
 
 interface Props {
   paths: string[];
@@ -28,6 +32,7 @@ interface Props {
 }
 
 const DEFAULT_DAYS = 90;
+const SCAN_CONCURRENCY = 6;
 const ACTIVITY_HELP =
   "Last checkout, commit, merge, or rebase you made here. CloneFleet's own pulls and switches don't count.";
 const currentUnixTime = () => Math.floor(Date.now() / 1000);
@@ -85,11 +90,13 @@ function DaysFilter({ label, inputLabel, enabled, days, onEnabled, onDays }: Day
 }
 
 export function InactiveView({ paths, onRemoved }: Props) {
-  const [activities, setActivities] = useState<Record<string, RepoActivity>>(() =>
-    Object.fromEntries(paths.map((repo) => [repo, { status: "loading" }])),
-  );
+  const [activities, setActivities] = useState<Record<string, RepoActivity>>({});
+  const [analyzing, setAnalyzing] = useState(false);
+  const [hasAnalyzed, setHasAnalyzed] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
   const [query, setQuery] = useState("");
-  const [review, setReview] = useState<readonly (readonly [string, CloneActivity])[]>();
+  const [reviewPaths, setReviewPaths] = useState<string[]>();
+  const [reviewEntries, setReviewEntries] = useState<Record<string, ReviewEntry>>({});
   const [commitFilter, setCommitFilter] = useState(true);
   const [commitDays, setCommitDays] = useState(DEFAULT_DAYS);
   const [activityFilter, setActivityFilter] = useState(true);
@@ -101,31 +108,87 @@ export function InactiveView({ paths, onRemoved }: Props) {
   const [busy, setBusy] = useState(false);
   const [nowUnix, setNowUnix] = useState(currentUnixTime);
 
+  const scanRun = useRef(0);
+  const reviewRun = useRef(0);
+
+  useEffect(
+    () => () => {
+      scanRun.current += 1;
+      reviewRun.current += 1;
+    },
+    [],
+  );
+
   const applyActivity = useCallback((repo: string, activity: RepoActivity) => {
     setActivities((current) => ({ ...current, [repo]: activity }));
     setNowUnix(currentUnixTime());
   }, []);
 
   const analyze = useCallback(
-    async (repos: string[]) => {
-      setActivities((current) => {
-        const next = { ...current };
-        for (const repo of repos) next[repo] = { status: "loading" };
-        return next;
-      });
-      setSelected(new Set());
-      await Promise.all(
-        repos.map((repo) => fetchActivity(repo).then((activity) => applyActivity(repo, activity))),
-      );
+    async (repos: string[], resetAll = true) => {
+      const runId = ++scanRun.current;
+      setHasAnalyzed(true);
+      setCancelled(false);
+      setAnalyzing(repos.length > 0);
+      if (resetAll) {
+        setActivities({});
+        setSelected(new Set());
+      } else {
+        setActivities((current) => {
+          const next = { ...current };
+          for (const repo of repos) delete next[repo];
+          return next;
+        });
+      }
+      if (repos.length === 0) return;
+
+      let cursor = 0;
+      const worker = async () => {
+        while (scanRun.current === runId && cursor < repos.length) {
+          const repo = repos[cursor++];
+          const activity = await fetchActivity(repo);
+          if (scanRun.current !== runId) return;
+          applyActivity(repo, activity);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(SCAN_CONCURRENCY, repos.length) }, worker));
+      if (scanRun.current === runId) setAnalyzing(false);
     },
     [applyActivity],
   );
 
-  useEffect(() => {
-    for (const repo of paths) {
-      void fetchActivity(repo).then((activity) => applyActivity(repo, activity));
+  const cancelAnalyze = () => {
+    scanRun.current += 1;
+    setAnalyzing(false);
+    setCancelled(true);
+  };
+
+  const openReview = (repos: string[]) => {
+    const runId = ++reviewRun.current;
+    setReviewPaths(repos);
+    setReviewEntries(Object.fromEntries(repos.map((repo) => [repo, { status: "loading" }])));
+    for (const repo of repos) {
+      void api.reviewClone(repo).then(
+        (review) => {
+          if (reviewRun.current !== runId) return;
+          setReviewEntries((current) => ({ ...current, [repo]: { status: "loaded", review } }));
+        },
+        (error) => {
+          if (reviewRun.current !== runId) return;
+          setReviewEntries((current) => ({
+            ...current,
+            [repo]: { status: "error", error: errorMessage(error) },
+          }));
+        },
+      );
     }
-  }, [applyActivity, paths]);
+  };
+
+  const closeReview = () => {
+    reviewRun.current += 1;
+    setReviewPaths(undefined);
+    setReviewEntries({});
+  };
 
   const present = paths.filter((repo) => !removed.has(repo));
   const loaded = present.flatMap((repo) => {
@@ -136,6 +199,7 @@ export function InactiveView({ paths, onRemoved }: Props) {
     const entry = activities[repo];
     return entry?.status === "error" ? [[repo, entry.error] as const] : [];
   });
+  const analyzedCount = loaded.length + failed.length;
   const labels = uniqueLabels(paths);
   const shown = loaded
     .filter(
@@ -150,9 +214,15 @@ export function InactiveView({ paths, onRemoved }: Props) {
     )
     .sort((a, b) => compareInactive(a, b, sort, basename));
   const targets = shown.filter(([repo]) => selected.has(repo));
-  const pending = loaded.length + failed.length < present.length;
-  const atRisk =
-    review?.filter(([, activity]) => describeRisks(activity.risks).length > 0).length ?? 0;
+
+  const reviewLoaded = reviewPaths
+    ? reviewPaths.flatMap((repo) => {
+        const entry = reviewEntries[repo];
+        return entry?.status === "loaded" ? [[repo, entry.review] as const] : [];
+      })
+    : [];
+  const reviewReady = Boolean(reviewPaths && reviewLoaded.length === reviewPaths.length);
+  const atRisk = reviewLoaded.filter(([, review]) => describeRisks(review.risks).length > 0).length;
 
   const toggle = (repo: string) =>
     setSelected((current) => {
@@ -161,17 +231,14 @@ export function InactiveView({ paths, onRemoved }: Props) {
       return next;
     });
 
-  const moveToTrash = async (approved: readonly (readonly [string, CloneActivity])[]) => {
-    setReview(undefined);
+  const moveToTrash = async (approved: readonly (readonly [string, CloneReview])[]) => {
+    closeReview();
     setBusy(true);
     try {
       const outcomes = await Promise.all(
-        approved.map(async ([repo, activity]): Promise<[string, ItemOutcome[]]> => {
+        approved.map(async ([repo, review]): Promise<[string, ItemOutcome[]]> => {
           try {
-            const result = await api.trashClone(repo, {
-              risks: activity.risks,
-              snapshot: activity.snapshot,
-            });
+            const result = await api.trashClone(repo, review);
             recordAction(
               repo,
               "Move clone to the Trash",
@@ -193,7 +260,7 @@ export function InactiveView({ paths, onRemoved }: Props) {
       setRemoved((current) => new Set([...current, ...gone]));
       setSelected(new Set());
       const changed = outcomes.map(([repo]) => repo).filter((repo) => !gone.includes(repo));
-      if (changed.length > 0) void analyze(changed);
+      if (changed.length > 0) void analyze(changed, false);
       if (gone.length > 0) onRemoved(gone);
     } finally {
       setBusy(false);
@@ -217,15 +284,26 @@ export function InactiveView({ paths, onRemoved }: Props) {
   const age = (timestamp: number | null) =>
     timestamp === null ? "Never" : formatAge(nowUnix, timestamp);
 
+  const statusText = analyzing
+    ? `Analyzed ${analyzedCount} of ${present.length}…`
+    : !hasAnalyzed
+      ? present.length === 0
+        ? "No repositories in scope."
+        : `Click Analyze to check ${plural(present.length, "repository", "repositories")} for inactivity.`
+      : cancelled
+        ? `${shown.length} of ${plural(analyzedCount, "analyzed repository", "analyzed repositories")} ${shown.length === 1 ? "looks" : "look"} inactive (cancelled)`
+        : `${shown.length} of ${plural(present.length, "repository", "repositories")} ${shown.length === 1 ? "looks" : "look"} inactive`;
+
   return (
     <section className="list-panel cleanup-panel" aria-label="Inactive clones">
       <CleanupToolbar
         selected={targets.length}
         busy={busy}
-        analyzeDisabled={pending}
+        analyzeDisabled={analyzing || present.length === 0}
         onAnalyze={() => void analyze(present)}
+        onCancel={analyzing ? cancelAnalyze : undefined}
         reviewLabel={`Review ${plural(targets.length, "clone")}…`}
-        onReview={() => setReview(targets)}
+        onReview={() => openReview(targets.map(([repo]) => repo))}
         onClear={() => setSelected(new Set())}
       >
         <input
@@ -257,26 +335,14 @@ export function InactiveView({ paths, onRemoved }: Props) {
         </div>
       </CleanupToolbar>
       <div className="list-context" role="status">
-        {pending
-          ? `Analyzed ${loaded.length + failed.length} of ${present.length}…`
-          : `${shown.length} of ${plural(present.length, "repository", "repositories")} ${shown.length === 1 ? "looks" : "look"} inactive`}
+        {statusText}
       </div>
 
-      {results.length > 0 && (
-        <ul className="cleanup-results">
-          {results.map((result) => (
-            <li key={result.item} className={`outcome-${result.status}`}>
-              {result.message}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {failed.map(([repo, error]) => (
-        <p key={repo} className="error">
-          {basename(repo)}: {error}
-        </p>
-      ))}
+      <CleanupFeedback
+        errors={failed.map(([repo, message]) => ({ repo: labels.get(repo) ?? repo, message }))}
+        results={results}
+        onDismissResults={() => setResults([])}
+      />
 
       {shown.length > 0 && (
         <div className="list-table-scroll">
@@ -356,17 +422,18 @@ export function InactiveView({ paths, onRemoved }: Props) {
           </table>
         </div>
       )}
-      {!pending && shown.length === 0 && (
+      {hasAnalyzed && !analyzing && shown.length === 0 && (
         <p className="list-message muted">No clones match these filters.</p>
       )}
-      {review && (
+      {reviewPaths && (
         <ReviewDialog
           title="Review clones to move to Trash"
-          summary={plural(review.length, "local clone")}
-          confirmLabel={`Move ${plural(review.length, "clone")} to Trash`}
+          summary={plural(reviewPaths.length, "local clone")}
+          confirmLabel={`Move ${plural(reviewPaths.length, "clone")} to Trash`}
+          confirmDisabled={!reviewReady}
           danger
-          onConfirm={() => void moveToTrash(review)}
-          onClose={() => setReview(undefined)}
+          onConfirm={() => void moveToTrash(reviewLoaded)}
+          onClose={closeReview}
         >
           {atRisk > 0 && (
             <p className="review-warning">
@@ -377,19 +444,28 @@ export function InactiveView({ paths, onRemoved }: Props) {
           )}
           <h3>Clones and local data</h3>
           <ul className="review-targets">
-            {review.map(([repo, activity]) => {
-              const risks = describeRisks(activity.risks);
+            {reviewPaths.map((repo) => {
+              const entry = reviewEntries[repo];
               return (
                 <li key={repo}>
                   <code>{repo}</code>
-                  {risks.length ? (
-                    <ul className="review-risks">
-                      {risks.map((risk) => (
-                        <li key={risk}>{risk}</li>
-                      ))}
-                    </ul>
+                  {!entry || entry.status === "loading" ? (
+                    <div className="muted">Checking current state…</div>
+                  ) : entry.status === "error" ? (
+                    <div className="error">{entry.error}</div>
                   ) : (
-                    <div className="muted">No local-only data found</div>
+                    (() => {
+                      const risks = describeRisks(entry.review.risks);
+                      return risks.length ? (
+                        <ul className="review-risks">
+                          {risks.map((risk) => (
+                            <li key={risk}>{risk}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <div className="muted">No local-only data found</div>
+                      );
+                    })()
                   )}
                 </li>
               );

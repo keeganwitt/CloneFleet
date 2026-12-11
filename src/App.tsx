@@ -7,7 +7,7 @@ import { ActivityView } from "./components/ActivityView";
 import { ArtifactsView } from "./components/ArtifactsView";
 import { CleanupView, type CleanupCategory } from "./components/CleanupView";
 import { Dashboard } from "./components/Dashboard";
-import { FilterBar } from "./components/FilterBar";
+import { FilterBar, type ActiveFilterChip } from "./components/FilterBar";
 import { RepoDetailPanel, type DetailTab } from "./components/RepoDetailPanel";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { RemotesView } from "./components/RemotesView";
@@ -187,8 +187,33 @@ function App() {
     setPage({ kind: "repos" });
   };
 
+  const showFiltered = (next: Partial<Filters>) => {
+    setPathFilter(undefined);
+    setResultFilter(undefined);
+    setFilters({ ...defaultFilters, ...next });
+    setPage({ kind: "repos" });
+  };
+
   const openFinding = (kind: ProblemKind, label: string, paths: string[]) => {
     switch (kind) {
+      case "notOnDefault":
+        showFiltered({ branch: "notOnDefault" });
+        break;
+      case "behind":
+        showFiltered({ sync: "behind" });
+        break;
+      case "diverged":
+        showFiltered({ sync: "diverged" });
+        break;
+      case "inProgress":
+        showFiltered({ changes: "inProgress" });
+        break;
+      case "conflicts":
+        showFiltered({ changes: "conflicts" });
+        break;
+      case "uncommitted":
+        showFiltered({ changes: "dirty" });
+        break;
       case "unpushed":
       case "stashes":
         setPage({ kind: "unpushed", paths, localWork: kind });
@@ -321,9 +346,12 @@ function App() {
           </div>
         )}
 
-        {manager.notice && (
-          <div className="notice" role="status">
-            {manager.notice}
+        {manager.notice && (manager.notice.kind === "error" || listPage) && (
+          <div
+            className={manager.notice.kind === "error" ? "notice error" : "notice"}
+            role={manager.notice.kind === "error" ? "alert" : "status"}
+          >
+            {manager.notice.message}
             <button onClick={manager.dismissNotice} aria-label="Close notice">
               Close
             </button>
@@ -493,123 +521,139 @@ function App() {
             )}
 
             {page.kind === "repos" && (
-              <>
-                {pathFilter && (
-                  <div className="toolbar scope-line">
-                    <span>{pathFilter.label}</span>
-                    <button className="link" onClick={() => setPathFilter(undefined)}>
-                      Clear repository filter
-                    </button>
-                  </div>
-                )}
-                <div className="list-panel">
-                  <div className={`list-toolbar${targets.length ? " has-selection" : ""}`}>
-                    <FilterBar filters={filters} onChange={setFilters} />
-                    {targets.length > 0 ? (
-                      <ActionPanel
-                        selected={targets.length}
-                        hiddenSelected={hiddenSelected}
-                        busy={busy}
-                        onClear={() => manager.setSelection([...state.selected], false)}
-                        onRun={startAction}
-                        onReview={(kind) => setPage({ kind, paths: targets })}
-                        onRefresh={() => changed(targets)}
-                        onRemove={() => manager.removeRepos(targets)}
-                      />
-                    ) : (
-                      <div className="toolbar list-actions">
-                        {hiddenSelected > 0 && (
-                          <button
-                            className="link"
-                            onClick={() => manager.setSelection([...state.selected], false)}
-                          >
-                            Clear {hiddenSelected} hidden{" "}
-                            {hiddenSelected === 1 ? "selection" : "selections"}
-                          </button>
-                        )}
+              <div className="list-panel">
+                <div className={`list-toolbar${targets.length ? " has-selection" : ""}`}>
+                  <FilterBar
+                    filters={filters}
+                    extraFilters={[
+                      ...(pathFilter
+                        ? [
+                            {
+                              id: "pathFilter",
+                              label: pathFilter.label,
+                              onRemove: () => setPathFilter(undefined),
+                            } satisfies ActiveFilterChip,
+                          ]
+                        : []),
+                      ...(resultFilter
+                        ? [
+                            {
+                              id: "resultFilter",
+                              label: `Last run: ${resultFilter}`,
+                              onRemove: () => setResultFilter(undefined),
+                            } satisfies ActiveFilterChip,
+                          ]
+                        : []),
+                    ]}
+                    onChange={setFilters}
+                    onClearAll={() => {
+                      setPathFilter(undefined);
+                      setResultFilter(undefined);
+                    }}
+                  />
+                  {targets.length > 0 ? (
+                    <ActionPanel
+                      selected={targets.length}
+                      hiddenSelected={hiddenSelected}
+                      busy={busy}
+                      onClear={() => manager.setSelection([...state.selected], false)}
+                      onRun={startAction}
+                      onReview={(kind) => setPage({ kind, paths: targets })}
+                      onRefresh={() => changed(targets)}
+                      onRemove={() => manager.removeRepos(targets)}
+                    />
+                  ) : (
+                    <div className="toolbar list-actions">
+                      {hiddenSelected > 0 && (
                         <button
-                          className="primary-button"
-                          disabled={
-                            visible.length === 0 ||
-                            visible.some((path) => isBusy(state.repos[path]))
-                          }
-                          onClick={() => runOn(visible, { type: "fetch" })}
+                          className="link"
+                          onClick={() => manager.setSelection([...state.selected], false)}
                         >
-                          {visible.length === scopePaths.length
-                            ? `Fetch all ${visible.length}`
-                            : `Fetch ${visible.length} matching`}
+                          Clear {hiddenSelected} hidden{" "}
+                          {hiddenSelected === 1 ? "selection" : "selections"}
                         </button>
-                      </div>
-                    )}
-                  </div>
-                  <div className="list-context muted">
-                    <span>
-                      {visible.length} {visible.length === 1 ? "repository" : "repositories"}
-                    </span>
-                    <span
-                      className={
-                        isStale(nowUnix, freshness.oldestFetchUnix) || freshness.neverFetched > 0
-                          ? "stale"
-                          : ""
-                      }
-                    >
-                      {freshness.oldestFetchUnix !== null &&
-                        `Oldest fetch ${formatRecent(nowUnix, freshness.oldestFetchUnix)}`}
-                      {freshness.neverFetched > 0 &&
-                        `${freshness.oldestFetchUnix !== null ? " · " : ""}${freshness.neverFetched} never fetched`}
-                    </span>
-                  </div>
-                  <div className="list-table-scroll">
-                    <table className="repo-table">
-                      <colgroup>
-                        <col style={{ width: "36px" }} />
-                        <col style={{ width: "27%" }} />
-                        <col style={{ width: "17%" }} />
-                        <col style={{ width: "15%" }} />
-                        <col style={{ width: "16%" }} />
-                        <col />
-                        <col style={{ width: "72px" }} />
-                      </colgroup>
-                      <thead>
-                        <tr>
-                          <th>
-                            <TriStateCheckbox
-                              label="Select all matching repositories"
-                              names={visible}
-                              isSelected={(path) => state.selected.has(path)}
-                              onSetSelected={manager.setSelection}
-                            />
-                          </th>
-                          {sortHeader("name", "Repository")}
-                          {sortHeader("branch", "Branch")}
-                          {sortHeader("changes", "Working tree")}
-                          {sortHeader("sync", "Upstream")}
-                          {sortHeader("result", "Last result")}
-                          <th />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {visible.map((path) => (
-                          <RepoRow
-                            key={path}
-                            repo={state.repos[path]}
-                            label={repoLabels.get(path)}
-                            selected={state.selected.has(path)}
-                            nowUnix={nowUnix}
-                            onToggle={(extendRange) => toggle(path, extendRange)}
-                            onAction={(action) => manager.runAction([path], action)}
-                            onFollowUp={(action) => runFollowUp(path, action)}
-                            onOpenDetails={(tab) => setDetail({ path, tab })}
-                          />
-                        ))}
-                      </tbody>
-                    </table>
-                    {visible.length === 0 && (
-                      <p className="empty muted">No repositories match the current filters.</p>
-                    )}
-                  </div>
+                      )}
+                      <button
+                        className="primary-button"
+                        disabled={
+                          visible.length === 0 || visible.some((path) => isBusy(state.repos[path]))
+                        }
+                        onClick={() => runOn(visible, { type: "fetch" })}
+                      >
+                        {visible.length === scopePaths.length
+                          ? `Fetch all ${visible.length}`
+                          : `Fetch ${visible.length} matching`}
+                      </button>
+                    </div>
+                  )}
                 </div>
-              </>
+                <div className="list-context muted">
+                  <span>
+                    {visible.length} {visible.length === 1 ? "repository" : "repositories"}
+                  </span>
+                  <span
+                    className={
+                      isStale(nowUnix, freshness.oldestFetchUnix) || freshness.neverFetched > 0
+                        ? "stale"
+                        : ""
+                    }
+                  >
+                    {freshness.oldestFetchUnix !== null &&
+                      `Oldest fetch ${formatRecent(nowUnix, freshness.oldestFetchUnix)}`}
+                    {freshness.neverFetched > 0 &&
+                      `${freshness.oldestFetchUnix !== null ? " · " : ""}${freshness.neverFetched} never fetched`}
+                  </span>
+                </div>
+                <div className="list-table-scroll">
+                  <table className="repo-table">
+                    <colgroup>
+                      <col style={{ width: "36px" }} />
+                      <col style={{ width: "27%" }} />
+                      <col style={{ width: "17%" }} />
+                      <col style={{ width: "15%" }} />
+                      <col style={{ width: "16%" }} />
+                      <col />
+                      <col style={{ width: "72px" }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th>
+                          <TriStateCheckbox
+                            label="Select all matching repositories"
+                            names={visible}
+                            isSelected={(path) => state.selected.has(path)}
+                            onSetSelected={manager.setSelection}
+                          />
+                        </th>
+                        {sortHeader("name", "Repository")}
+                        {sortHeader("branch", "Branch")}
+                        {sortHeader("changes", "Working tree")}
+                        {sortHeader("sync", "Upstream")}
+                        {sortHeader("result", "Last result")}
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visible.map((path) => (
+                        <RepoRow
+                          key={path}
+                          repo={state.repos[path]}
+                          label={repoLabels.get(path)}
+                          selected={state.selected.has(path)}
+                          nowUnix={nowUnix}
+                          onToggle={(extendRange) => toggle(path, extendRange)}
+                          onAction={(action) => manager.runAction([path], action)}
+                          onFollowUp={(action) => runFollowUp(path, action)}
+                          onOpenDetails={(tab) => setDetail({ path, tab })}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                  {visible.length === 0 && (
+                    <p className="empty muted">No repositories match the current filters.</p>
+                  )}
+                </div>
+              </div>
             )}
           </>
         )}
