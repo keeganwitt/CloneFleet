@@ -159,9 +159,9 @@ export function WorkspaceBar({
                 </button>
               ))}
               <hr />
-              {roots.length > 0 && <button onClick={() => activate(onAdd)}>Add directory…</button>}
+              {roots.length > 0 && <button onClick={() => activate(onAdd)}>Add directory</button>}
               <button onClick={() => activate(onOpen)}>
-                {roots.length > 0 ? "Replace open directories…" : "Open directory…"}
+                {roots.length > 0 ? "Replace open directories" : "Open directory"}
               </button>
               {recent.length > 0 && (
                 <button className="workspace-subpanel" onClick={() => setPanel("recent")}>

@@ -53,7 +53,8 @@ async function loadRemotes(paths: string[]): Promise<Record<string, RemoteInfo[]
 export function RemotesView({ paths, runJobs }: Props) {
   const [remotes, setRemotes] = useState<Record<string, RemoteInfo[]>>();
   const [checks, setChecks] = useState<Record<string, RemoteCheck[] | string>>({});
-  const [checking, setChecking] = useState(0);
+  const [checkingRepos, setCheckingRepos] = useState<ReadonlySet<string>>(new Set());
+  const checking = checkingRepos.size;
   const [mode, setMode] = useState<Mode>("replace");
   const [find, setFind] = useState("");
   const [replace, setReplace] = useState("");
@@ -104,20 +105,30 @@ export function RemotesView({ paths, runJobs }: Props) {
     mode === "toSsh" ? httpsToSsh : mode === "toHttps" ? sshToHttps : findAndReplace(find, replace);
   const planned = planUrlChanges(rows, transform);
 
-  const checkAll = async () => {
-    setChecking(paths.length);
+  const checkRepos = async (repos: string[]) => {
+    const unique = [...new Set(repos)];
+    if (unique.length === 0) return;
+    setCheckingRepos((current) => new Set([...current, ...unique]));
     await Promise.all(
-      paths.map((repo) =>
+      unique.map((repo) =>
         api
           .checkRemotes(repo)
           .then(
             (result) => setChecks((current) => ({ ...current, [repo]: result })),
             (error) => setChecks((current) => ({ ...current, [repo]: errorMessage(error) })),
           )
-          .finally(() => setChecking((n) => n - 1)),
+          .finally(() =>
+            setCheckingRepos((current) => {
+              const next = new Set(current);
+              next.delete(repo);
+              return next;
+            }),
+          ),
       ),
     );
   };
+
+  const checkAll = () => void checkRepos(paths);
 
   const apply = async (changes: UrlChange[], description: string) => {
     const message =
@@ -232,7 +243,7 @@ export function RemotesView({ paths, runJobs }: Props) {
               </button>
             )}
             <button onClick={() => setEditing((current) => !current)} aria-expanded={editing}>
-              {editing ? "Close URL editor" : "Edit URLs…"}
+              {editing ? "Close URL editor" : "Edit URLs"}
             </button>
           </div>
         </div>
@@ -324,10 +335,11 @@ export function RemotesView({ paths, runJobs }: Props) {
         ) : (
           <table className="repo-table">
             <colgroup>
-              <col style={{ width: "24%" }} />
+              <col style={{ width: "22%" }} />
               <col style={{ width: "12%" }} />
               <col />
-              <col style={{ width: "26%" }} />
+              <col style={{ width: "24%" }} />
+              <col style={{ width: "84px" }} />
             </colgroup>
             <thead>
               <tr>
@@ -335,12 +347,14 @@ export function RemotesView({ paths, runJobs }: Props) {
                 <th>Remote</th>
                 <th>URL</th>
                 <th>Status</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => {
                 const check = checkFor(row);
                 const failed = checks[row.repo];
+                const rowChecking = checkingRepos.has(row.repo);
                 return (
                   <tr key={`${row.repo}:${row.remote}`}>
                     <td title={row.repo}>{labels.get(row.repo)}</td>
@@ -351,7 +365,9 @@ export function RemotesView({ paths, runJobs }: Props) {
                       <code>{row.url}</code>
                     </td>
                     <td>
-                      {typeof failed === "string" ? (
+                      {rowChecking ? (
+                        <span className="muted">Checking…</span>
+                      ) : typeof failed === "string" ? (
                         <span className="error">{failed}</span>
                       ) : check ? (
                         <>
@@ -370,6 +386,16 @@ export function RemotesView({ paths, runJobs }: Props) {
                       ) : (
                         <span className="muted">Not checked</span>
                       )}
+                    </td>
+                    <td>
+                      <button
+                        className="link"
+                        disabled={rowChecking || busy}
+                        aria-label={`Check remotes for ${labels.get(row.repo)} (${row.remote})`}
+                        onClick={() => void checkRepos([row.repo])}
+                      >
+                        Check
+                      </button>
                     </td>
                   </tr>
                 );

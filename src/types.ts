@@ -315,7 +315,6 @@ export interface CloneActivity {
   lastCommitByMeUnix: number | null;
   lastLocalActivityUnix: number | null;
   risks: CloneRisks;
-  snapshot: string;
   warnings: string[];
 }
 

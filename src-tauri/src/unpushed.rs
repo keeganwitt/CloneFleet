@@ -76,8 +76,16 @@ pub async fn analyze_unpushed(git: &mut Git, fetch: bool) -> Result<UnpushedRepo
 
     let mut branches = Vec::new();
     for raw in &context.branches {
+        let branch_ref = format!("refs/heads/{}", raw.name);
         let commits: u32 = git
-            .run_ok(&["rev-list", "--count", &raw.name, "--not", "--remotes"])
+            .run_ok(&[
+                "rev-list",
+                "--count",
+                &branch_ref,
+                "--not",
+                "--remotes",
+                "--",
+            ])
             .await?
             .trim()
             .parse()
@@ -517,5 +525,20 @@ mod tests {
             fs::read_to_string(fixture.work.join("README.md")).unwrap(),
             "popped\n"
         );
+    }
+
+    #[tokio::test]
+    async fn handles_branch_sharing_name_with_a_path() {
+        let fixture = Fixture::new();
+        fixture.git(&fixture.work, &["switch", "--quiet", "-c", "dev"]);
+        fs::create_dir(fixture.work.join("dev")).unwrap();
+        fixture.commit(&fixture.work, "dev/file.txt", "hello\n", "add dev dir");
+
+        let report = analyze_unpushed(&mut Git::new(&fixture.work), false)
+            .await
+            .unwrap();
+        assert_eq!(report.branches.len(), 1);
+        assert_eq!(report.branches[0].name, "dev");
+        assert_eq!(report.branches[0].commits, 1);
     }
 }

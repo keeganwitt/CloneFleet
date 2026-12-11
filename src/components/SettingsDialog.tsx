@@ -29,7 +29,7 @@ function LaunchField({ label, value, argsPlaceholder, fallback, onChange }: Laun
           onChange={(event) => onChange({ ...value, app: event.target.value })}
         />
         <button onClick={browse} aria-label={`Choose ${label.toLowerCase()} application`}>
-          Choose…
+          Choose
         </button>
       </div>
       {value.app.trim() && (
@@ -153,7 +153,7 @@ export function SettingsDialog({ view, onSave, onClose }: Props) {
                   setCheck(undefined);
                 }}
               />
-              <button onClick={browse}>Browse…</button>
+              <button onClick={browse}>Browse</button>
               <button disabled={!gitPath.trim()} onClick={test}>
                 Test
               </button>

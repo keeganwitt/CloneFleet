@@ -97,7 +97,7 @@ describe("ArtifactsView", () => {
     const onRescan = renderView();
     await user.click(checkbox("/repo/web/node_modules"));
     await user.click(checkbox("/repo/.venv"));
-    await user.click(screen.getByRole("button", { name: "Review 2 directories…" }));
+    await user.click(screen.getByRole("button", { name: "Review 2 directories" }));
     const dialog = screen.getByRole("dialog", { name: "Review disk cleanup" });
     expect(within(dialog).getByRole("radio", { name: "Move to Trash" })).toBeChecked();
     expect(dialog).toHaveTextContent("/repo/web/node_modules");
@@ -124,7 +124,7 @@ describe("ArtifactsView", () => {
     await user.click(screen.getByLabelText("Select all matching directories"));
     await user.selectOptions(screen.getByLabelText("Directory type"), "buildOutput");
     await user.type(screen.getByLabelText("Search cleanup directories"), "/wt/");
-    await user.click(screen.getByRole("button", { name: "Review 1 directory…" }));
+    await user.click(screen.getByRole("button", { name: "Review 1 directory" }));
     const dialog = screen.getByRole("dialog", { name: "Review disk cleanup" });
     expect(dialog).toHaveTextContent("/wt/feature/target");
     expect(dialog).not.toHaveTextContent("node_modules");
@@ -147,7 +147,7 @@ describe("ArtifactsView", () => {
     const calls = mockBackend();
     renderView();
     await user.click(checkbox("/repo/target"));
-    await user.click(screen.getByRole("button", { name: "Review 1 directory…" }));
+    await user.click(screen.getByRole("button", { name: "Review 1 directory" }));
     await user.click(screen.getByRole("button", { name: "Back to selection" }));
     expect(checkbox("/repo/target")).toBeChecked();
     expect(called(calls, "delete_artifacts")).toEqual([]);

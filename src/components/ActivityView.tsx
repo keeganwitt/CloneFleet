@@ -36,7 +36,7 @@ export function ActivityView() {
       <div className="toolbar">
         <h2>Activity</h2>
         <button disabled={shown.length === 0} onClick={saveLog}>
-          Save log…
+          Save log
         </button>
         <button className="link" disabled={entries.length === 0} onClick={clearLog}>
           Clear

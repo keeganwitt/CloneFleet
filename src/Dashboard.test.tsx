@@ -188,7 +188,7 @@ describe("Dashboard", () => {
     );
 
     const table = within(screen.getByRole("table"));
-    expect(screen.getByRole("button", { name: "Clear repository filter" })).toBeVisible();
+    expect(screen.getByRole("button", { name: `Remove filter: ${title}` })).toBeVisible();
     for (const path of repos) {
       const name = path.split("/").at(-1)!;
       if (names.includes(name)) expect(table.getByText(name)).toBeVisible();
@@ -204,7 +204,7 @@ describe("Dashboard", () => {
     const card = within(region).getByLabelText("2 repositories behind upstream");
     await user.click(within(card).getByRole("button", { name: "View behind repositories" }));
     await user.click(screen.getByLabelText("Select all matching repositories"));
-    await user.click(screen.getByRole("button", { name: "Pull…" }));
+    await user.click(screen.getByRole("button", { name: "Pull" }));
     const review = screen.getByRole("dialog", { name: "Review pull" });
     expect(review).toHaveTextContent("/src/api");
     expect(review).toHaveTextContent("/src/web");
@@ -235,7 +235,7 @@ describe("Dashboard", () => {
     const card = within(region).getByLabelText("2 repositories behind upstream");
     await user.click(within(card).getByRole("button", { name: "View behind repositories" }));
 
-    expect(screen.getByText("2 repositories behind upstream")).toBeInTheDocument();
+    expect(screen.getByLabelText("Filter by sync")).toHaveValue("behind");
     expect(screen.getByText("api")).toBeInTheDocument();
     expect(screen.getByText("web")).toBeInTheDocument();
     expect(screen.queryByText("lib")).not.toBeInTheDocument();
@@ -244,7 +244,7 @@ describe("Dashboard", () => {
       "page",
     );
 
-    await user.click(screen.getByRole("button", { name: "Clear repository filter" }));
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByText("lib")).toBeInTheDocument();
   });
 

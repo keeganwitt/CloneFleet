@@ -578,7 +578,7 @@ function WorkingFileDiff({
               Accept Theirs
             </button>
             <button className="primary-button" disabled={busy} onClick={() => setResolving(true)}>
-              Resolve conflicts…
+              Resolve conflicts
             </button>
           </>
         )}
@@ -1014,7 +1014,7 @@ function BranchesTab({
               disabled={busy || !activeTarget || activeTarget === summary.branch}
               onClick={() => setInteractiveOnto(activeTarget)}
             >
-              Interactive rebase…
+              Interactive rebase
             </button>
           </div>
         )}

@@ -5,6 +5,7 @@ interface Props {
   busy: boolean;
   analyzeDisabled?: boolean;
   onAnalyze: () => void;
+  onCancel?: () => void;
   selected: number;
   selectionDetail?: string;
   reviewLabel: string;
@@ -17,6 +18,7 @@ export function CleanupToolbar({
   busy,
   analyzeDisabled,
   onAnalyze,
+  onCancel,
   selected,
   selectionDetail,
   reviewLabel,
@@ -44,9 +46,16 @@ export function CleanupToolbar({
             </button>
           </>
         ) : (
-          <button className="primary-button" onClick={onAnalyze} disabled={busy || analyzeDisabled}>
-            Analyze
-          </button>
+          <>
+            {onCancel && <button onClick={onCancel}>Cancel</button>}
+            <button
+              className="primary-button"
+              onClick={onAnalyze}
+              disabled={busy || analyzeDisabled}
+            >
+              Analyze
+            </button>
+          </>
         )}
       </div>
     </div>

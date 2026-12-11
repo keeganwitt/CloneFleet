@@ -5,6 +5,7 @@ interface Props {
   summary?: string;
   children: ReactNode;
   confirmLabel: string;
+  confirmDisabled?: boolean;
   danger?: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -15,6 +16,7 @@ export function ReviewDialog({
   summary,
   children,
   confirmLabel,
+  confirmDisabled,
   danger,
   onConfirm,
   onClose,
@@ -56,6 +58,7 @@ export function ReviewDialog({
         <button
           type="button"
           className={danger ? "danger-button" : "primary-button"}
+          disabled={confirmDisabled}
           onClick={onConfirm}
         >
           {confirmLabel}

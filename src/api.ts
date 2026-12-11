@@ -100,6 +100,7 @@ export const api = {
   repoHealth: (path: string, staleDays: number) =>
     invoke<RepoHealth>("repo_health", { path, staleDays }),
   cloneActivity: (path: string) => invoke<CloneActivity>("clone_activity", { path }),
+  reviewClone: (path: string) => invoke<CloneReview>("review_clone", { path }),
   trashClone: (path: string, reviewed: CloneReview) =>
     invoke<CleanupResult>("trash_clone", { path, reviewed }),
   branchDiff: (path: string, branch: string, base?: string) =>

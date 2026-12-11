@@ -49,12 +49,36 @@ describe("changes filter", () => {
 
     expect(matches(pristine, { changes: "clean" })).toBe(true);
     expect(matches(untracked, { changes: "clean" })).toBe(false);
+    expect(matches(dirty, { changes: "dirty" })).toBe(true);
+    expect(matches(untracked, { changes: "dirty" })).toBe(true);
+    expect(matches(pristine, { changes: "dirty" })).toBe(false);
     expect(matches(dirty, { changes: "modified" })).toBe(true);
     expect(matches(conflicted, { changes: "modified" })).toBe(true);
     expect(matches(untracked, { changes: "modified" })).toBe(false);
     expect(matches(untracked, { changes: "untracked" })).toBe(true);
+    expect(matches(conflicted, { changes: "conflicts" })).toBe(true);
+    expect(matches(dirty, { changes: "conflicts" })).toBe(false);
     expect(matches(conflicted, { changes: "inProgress" })).toBe(true);
     expect(matches(dirty, { changes: "inProgress" })).toBe(false);
+  });
+});
+
+describe("branch filter", () => {
+  it("classifies default, non-default, and detached HEAD states", () => {
+    const onDefault = repo("/a", { branch: "main", defaultBranch: "main" });
+    const feature = repo("/b", { branch: "feature", defaultBranch: "main" });
+    const detached = repo("/c", { branch: null, defaultBranch: "main" });
+    const noDefault = repo("/d", { branch: "main", defaultBranch: null });
+
+    expect(matches(onDefault, { branch: "onDefault" })).toBe(true);
+    expect(matches(feature, { branch: "onDefault" })).toBe(false);
+    expect(matches(noDefault, { branch: "onDefault" })).toBe(false);
+    expect(matches(feature, { branch: "notOnDefault" })).toBe(true);
+    expect(matches(detached, { branch: "notOnDefault" })).toBe(true);
+    expect(matches(onDefault, { branch: "notOnDefault" })).toBe(false);
+    expect(matches(noDefault, { branch: "notOnDefault" })).toBe(false);
+    expect(matches(detached, { branch: "detached" })).toBe(true);
+    expect(matches(feature, { branch: "detached" })).toBe(false);
   });
 });
 
@@ -96,6 +120,7 @@ it("filters by directory without matching sibling prefixes", () => {
 it("reports whether any filter is active", () => {
   expect(isFiltering(defaultFilters)).toBe(false);
   expect(isFiltering({ ...defaultFilters, search: "  " })).toBe(false);
+  expect(isFiltering({ ...defaultFilters, branch: "notOnDefault" })).toBe(true);
   expect(isFiltering({ ...defaultFilters, sync: "ahead" })).toBe(true);
   expect(isFiltering({ ...defaultFilters, directory: "/work" })).toBe(true);
 });

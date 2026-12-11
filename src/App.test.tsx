@@ -37,6 +37,7 @@ interface Backend {
   health?: Record<string, Record<string, number>>;
   cancelledRuns?: number[];
   slow?: boolean;
+  onAction?: (path: string, action: Action) => void;
 }
 
 function followUpFor(backend: Backend, action: Action, path: string): Action | null {
@@ -169,7 +170,7 @@ function mockBackend(backend: Backend) {
                   followUp: null,
                   commands: [],
                 }),
-              50,
+              150,
             ),
           );
         }
@@ -178,6 +179,7 @@ function mockBackend(backend: Backend) {
             status: "succeeded",
             message: `${action.type} done`,
           };
+        backend.onAction?.(args.path as string, action);
         return {
           outcome,
           followUp: followUpFor(backend, action, args.path as string),
@@ -236,7 +238,7 @@ describe("App", () => {
     render(<App />);
     expect(await screen.findByText(/No directories open/)).toBeInTheDocument();
     await user.click(workspaceTrigger());
-    expect(screen.getByRole("button", { name: "Open directory…" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open directory" })).toBeVisible();
   });
 
   it("lists repositories with their status", async () => {
@@ -283,7 +285,7 @@ describe("App", () => {
 
     await user.click(screen.getByLabelText("Select alpha"));
     await user.click(screen.getByLabelText("Select gamma"));
-    await user.click(screen.getByRole("button", { name: "Pull…" }));
+    await user.click(screen.getByRole("button", { name: "Pull" }));
     await user.click(
       within(screen.getByRole("dialog", { name: "Review pull" })).getByRole("button", {
         name: /^Pull \d/,
@@ -312,7 +314,7 @@ describe("App", () => {
     await renderRepositories();
     await user.click(await screen.findByLabelText("Select all matching repositories"));
     await user.click(screen.getByText("More actions"));
-    await user.click(screen.getByRole("button", { name: "Check out default branch…" }));
+    await user.click(screen.getByRole("button", { name: "Check out default branch" }));
     await user.click(
       within(screen.getByRole("dialog", { name: "Review branch switch" })).getByRole("button", {
         name: /^Switch \d/,
@@ -320,10 +322,11 @@ describe("App", () => {
     );
     await within(screen.getByRole("table")).findByText("2 files with uncommitted changes");
 
-    await user.click(screen.getByRole("button", { name: "Commit…" }));
-    const submit = screen.getByRole("button", { name: "Commit" });
+    await user.click(screen.getByRole("button", { name: "Commit" }));
+    const commitDialog = screen.getByRole("dialog", { name: "Commit changes in alpha" });
+    const submit = within(commitDialog).getByRole("button", { name: "Commit" });
     expect(submit).toBeDisabled();
-    await user.type(screen.getByLabelText("Commit message for alpha"), "WIP");
+    await user.type(within(commitDialog).getByLabelText("Commit message for alpha"), "WIP");
     await user.click(submit);
 
     expect(await within(screen.getByRole("table")).findByText("commit done")).toBeInTheDocument();
@@ -355,7 +358,7 @@ describe("App", () => {
     expect(bar).toHaveTextContent("1 selected");
     expect(bar).toHaveTextContent("2 hidden by filters");
 
-    await user.click(screen.getByRole("button", { name: "Pull…" }));
+    await user.click(screen.getByRole("button", { name: "Pull" }));
     await user.click(
       within(screen.getByRole("dialog", { name: "Review pull" })).getByRole("button", {
         name: /^Pull \d/,
@@ -403,10 +406,10 @@ describe("App", () => {
         /2 repositories have rebased commits to push \(1 need a force push\)/,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Force push to origin…" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Force push to origin" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Push to origin" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Push all…" }));
+    await user.click(screen.getByRole("button", { name: "Push all" }));
     await waitFor(() =>
       expect(screen.queryByText(/rebased commits to push/)).not.toBeInTheDocument(),
     );
@@ -441,7 +444,7 @@ describe("App", () => {
     await user.click(screen.getByText("More actions"));
     await user.click(screen.getByRole("button", { name: "Rebase fork on upstream" }));
 
-    await user.click(await screen.findByRole("button", { name: "Force push to origin…" }));
+    await user.click(await screen.findByRole("button", { name: "Force push to origin" }));
     await waitFor(() =>
       expect(calls.filter((c) => c.cmd === "plugin:dialog|message")).toHaveLength(1),
     );
@@ -529,11 +532,11 @@ describe("App", () => {
     await screen.findByText("alpha");
     const directories = within(screen.getByRole("group", { name: "Directories" }));
     await user.click(workspaceTrigger());
-    expect(directories.getByRole("button", { name: "Add directory…" })).toBeVisible();
-    await user.click(directories.getByRole("button", { name: "Replace open directories…" }));
+    expect(directories.getByRole("button", { name: "Add directory" })).toBeVisible();
+    await user.click(directories.getByRole("button", { name: "Replace open directories" }));
 
-    expect(await screen.findByText("Opened picked: 1 repository")).toBeInTheDocument();
-    expect(screen.getByText("one")).toBeInTheDocument();
+    expect(await screen.findByText("one")).toBeInTheDocument();
+    expect(screen.queryByText(/Opened picked/)).not.toBeInTheDocument();
     expect(screen.queryByText("alpha")).not.toBeInTheDocument();
     expect(calls.find((c) => c.cmd === "open_directories")?.args).toEqual({ paths: ["/picked"] });
 
@@ -688,7 +691,7 @@ describe("App", () => {
     });
     await renderRepositories();
     await user.click(await screen.findByLabelText("Select all matching repositories"));
-    await user.click(screen.getByRole("button", { name: "Pull…" }));
+    await user.click(screen.getByRole("button", { name: "Pull" }));
     await user.click(
       within(screen.getByRole("dialog", { name: "Review pull" })).getByRole("button", {
         name: /^Pull \d/,
@@ -722,7 +725,7 @@ describe("App", () => {
     mockBackend({ repos: ["/src/alpha"] });
     await renderRepositories();
     await user.click(await screen.findByLabelText("Select all matching repositories"));
-    await user.click(screen.getByRole("button", { name: "Pull…" }));
+    await user.click(screen.getByRole("button", { name: "Pull" }));
     await user.click(
       within(screen.getByRole("dialog", { name: "Review pull" })).getByRole("button", {
         name: /^Pull \d/,
@@ -844,20 +847,33 @@ describe("App", () => {
     const user = userEvent.setup();
     mockBackend({ repos: [], discovered: ["/picked/one", "/picked/two"] });
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Add directory…" }));
+    await user.click(await screen.findByRole("button", { name: "Add directory" }));
 
-    expect(await screen.findByText("Added picked: 2 repositories")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Repositories" }));
-    expect(screen.getByText("one")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Repositories" }));
+    expect(await screen.findByText("one")).toBeInTheDocument();
     expect(screen.getByText("two")).toBeInTheDocument();
+    expect(screen.queryByText(/Added picked/)).not.toBeInTheDocument();
   });
 
   it("reports when a picked directory has no new repositories", async () => {
     const user = userEvent.setup();
     mockBackend({ repos: [] });
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Add directory…" }));
+    await user.click(await screen.findByRole("button", { name: "Add directory" }));
     expect(await screen.findByText("No new repositories found in picked")).toBeInTheDocument();
+  });
+
+  it("hides informational workspace notices on Cleanup pages", async () => {
+    const user = userEvent.setup();
+    mockBackend({ repos: ["/src/alpha"], roots: ["/src"] });
+    await renderRepositories();
+    await screen.findByText("alpha");
+    await user.click(workspaceTrigger());
+    await user.click(screen.getByRole("button", { name: "Rescan directories" }));
+    expect(await screen.findByText("No new repositories found")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cleanup" }));
+    expect(screen.queryByText("No new repositories found")).not.toBeInTheDocument();
   });
 
   it("removes selected repositories from the list", async () => {
@@ -869,6 +885,43 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Remove from list" }));
 
     await waitFor(() => expect(screen.queryByText("alpha")).not.toBeInTheDocument());
+    expect(screen.getByText("beta")).toBeInTheDocument();
+  });
+
+  it("applies a live branch filter from Overview and drops repos that match after checkout", async () => {
+    const user = userEvent.setup();
+    const summaries: Record<string, Partial<RepoSummary>> = {
+      "/src/alpha": { branch: "feature", trackedChanges: 0 },
+      "/src/beta": { branch: "main", trackedChanges: 0 },
+    };
+    mockBackend({
+      repos: ["/src/alpha", "/src/beta"],
+      summaries,
+      onAction: (path, action) => {
+        if (path === "/src/alpha" && action.type === "checkoutDefault") {
+          summaries["/src/alpha"] = { branch: "main", trackedChanges: 0 };
+        }
+      },
+    });
+    render(<App />);
+    const finding = await screen.findByRole("listitem", {
+      name: "1 repository not on the default branch",
+    });
+    await user.click(within(finding).getByRole("button", { name: /View repositories/ }));
+
+    expect(screen.getByLabelText("Filter by branch")).toHaveValue("notOnDefault");
+    expect(await screen.findByText("alpha")).toBeInTheDocument();
+    expect(screen.queryByText("beta")).not.toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Select alpha"));
+    await user.click(screen.getByText("More actions"));
+    await user.click(screen.getByRole("button", { name: "Check out default branch" }));
+    const dialog = screen.getByRole("dialog", { name: "Review branch switch" });
+    await user.click(within(dialog).getByRole("button", { name: "Switch 1 repository" }));
+
+    await waitFor(() => expect(screen.queryByText("alpha")).not.toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText("Filter by branch"), "onDefault");
+    expect(screen.getByText("alpha")).toBeInTheDocument();
     expect(screen.getByText("beta")).toBeInTheDocument();
   });
 });

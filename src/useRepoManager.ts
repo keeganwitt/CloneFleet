@@ -11,9 +11,14 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export interface WorkspaceNotice {
+  kind: "info" | "error";
+  message: string;
+}
+
 export function useRepoManager() {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const [notice, setNotice] = useState<string>();
+  const [notice, setNotice] = useState<WorkspaceNotice>();
 
   const refreshSummary = useCallback(async (path: string) => {
     dispatch({ type: "summaryStarted", path });
@@ -46,44 +51,45 @@ export function useRepoManager() {
     api
       .loadWorkspace()
       .then((view) => showWorkspace(view, new Set()))
-      .catch((error) => setNotice(errorMessage(error)));
+      .catch((error) => setNotice({ kind: "error", message: errorMessage(error) }));
   }, [showWorkspace]);
 
   const known = useMemo(() => new Set(state.order), [state.order]);
 
   const changeWorkspace = useCallback(
-    async (change: () => Promise<WorkspaceView>, describe?: (added: number) => string) => {
+    async (
+      change: () => Promise<WorkspaceView>,
+      describe?: (added: number) => string | undefined,
+    ) => {
       try {
         const added = showWorkspace(await change(), known);
-        if (describe) setNotice(describe(added.length));
+        const message = describe?.(added.length);
+        setNotice(message ? { kind: "info", message } : undefined);
       } catch (error) {
-        setNotice(errorMessage(error));
+        setNotice({ kind: "error", message: errorMessage(error) });
       }
     },
     [known, showWorkspace],
   );
 
   const pickAnd = useCallback(
-    async (apply: (paths: string[]) => Promise<WorkspaceView>, verb: string) => {
+    async (apply: (paths: string[]) => Promise<WorkspaceView>) => {
       const directories = await api.pickDirectories().catch((error) => {
-        setNotice(errorMessage(error));
+        setNotice({ kind: "error", message: errorMessage(error) });
         return [];
       });
       if (directories.length === 0) return;
       const names = directories.map(basename).join(", ");
       await changeWorkspace(
         () => apply(directories),
-        (added) =>
-          added === 0
-            ? `No new repositories found in ${names}`
-            : `${verb} ${names}: ${added} ${added === 1 ? "repository" : "repositories"}`,
+        (added) => (added === 0 ? `No new repositories found in ${names}` : undefined),
       );
     },
     [changeWorkspace],
   );
 
-  const openDirectories = useCallback(() => pickAnd(api.openDirectories, "Opened"), [pickAnd]);
-  const addDirectories = useCallback(() => pickAnd(api.addDirectories, "Added"), [pickAnd]);
+  const openDirectories = useCallback(() => pickAnd(api.openDirectories), [pickAnd]);
+  const addDirectories = useCallback(() => pickAnd(api.addDirectories), [pickAnd]);
   const openRecent = useCallback(
     (roots: string[]) => changeWorkspace(() => api.openRecent(roots)),
     [changeWorkspace],
@@ -166,7 +172,9 @@ export function useRepoManager() {
   const cancelLastRun = useCallback(() => {
     if (!lastRun) return;
     setLastRun({ ...lastRun, cancelled: true });
-    api.cancelRun(lastRun.id).catch((error) => setNotice(errorMessage(error)));
+    api
+      .cancelRun(lastRun.id)
+      .catch((error) => setNotice({ kind: "error", message: errorMessage(error) }));
   }, [lastRun]);
 
   const refreshSummaries = useCallback(

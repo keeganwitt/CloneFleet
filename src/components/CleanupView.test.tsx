@@ -143,7 +143,7 @@ describe("CleanupView", () => {
     await user.click(await screen.findByLabelText("Select branch squashed in repo"));
     await user.click(screen.getByLabelText("Select branch ancient in repo"));
     await user.click(screen.getByLabelText("Select worktree /wt/done"));
-    await user.click(screen.getByRole("button", { name: "Review 3 items…" }));
+    await user.click(screen.getByRole("button", { name: "Review 3 items" }));
     const dialog = screen.getByRole("dialog", { name: "Review branch and worktree cleanup" });
     expect(dialog).toHaveTextContent("3 items across 1 repository");
     expect(dialog).toHaveTextContent("1 branch with commits outside its merge target");
@@ -172,7 +172,7 @@ describe("CleanupView", () => {
     await user.click(await screen.findByLabelText("Select branch squashed in repo"));
     await user.click(screen.getByLabelText("Select branch abandoned in repo"));
     await user.selectOptions(screen.getByLabelText("Cleanup status"), "merged");
-    const opener = screen.getByRole("button", { name: "Review 1 item…" });
+    const opener = screen.getByRole("button", { name: "Review 1 item" });
     await user.click(opener);
     expect(screen.getByRole("dialog")).not.toHaveTextContent("abandoned");
     await user.click(screen.getByRole("button", { name: "Back to selection" }));
@@ -192,7 +192,7 @@ describe("CleanupView", () => {
     await user.click(within(tree).getByRole("button", { name: "squashed" }));
     expect(onOpenBranch).toHaveBeenCalledWith("/repo", "squashed");
     await user.click(screen.getByLabelText("Select candidates in repo"));
-    expect(screen.getByRole("button", { name: "Review 4 items…" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Review 4 items" })).toBeEnabled();
   });
 
   it("starts Overview branch cleanup with only the requested category", async () => {

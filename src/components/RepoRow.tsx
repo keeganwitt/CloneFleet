@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { basename, describeChanges, describeSync, parentDirectory } from "../format";
 import type { RepoState } from "../state";
 import { formatRecent } from "../cleanup";
@@ -37,7 +37,7 @@ function followUpLabel(action: Action): string {
   switch (action.type) {
     case "push":
       return action.plan.force
-        ? `Force push to ${action.plan.remote}…`
+        ? `Force push to ${action.plan.remote}`
         : `Push to ${action.plan.remote}`;
     case "renameBranch":
       return `Rename ${action.from} → ${action.to}`;
@@ -83,9 +83,9 @@ export function RepoRow({
     repo.runningAction === undefined;
   const hasOperation = Boolean(summary?.operation) && repo.runningAction === undefined;
 
-  const submitCommit = () => {
-    if (!commitMessage?.trim()) return;
-    onAction({ type: "commit", message: commitMessage });
+  const submitCommit = (message: string) => {
+    if (!message.trim()) return;
+    onAction({ type: "commit", message });
     setCommitMessage(undefined);
   };
 
@@ -182,10 +182,10 @@ export function RepoRow({
               )}
             </>
           ) : null}
-          {canResolveChanges && commitMessage === undefined && (
+          {canResolveChanges && (
             <div className="inline-actions">
               <button onClick={() => onAction({ type: "stash" })}>Stash</button>
-              <button onClick={() => setCommitMessage("")}>Commit…</button>
+              <button onClick={() => setCommitMessage("")}>Commit</button>
             </div>
           )}
           {canResolveDiverged && (
@@ -200,7 +200,7 @@ export function RepoRow({
           )}
           {hasOperation && (
             <div className="inline-actions">
-              <button onClick={() => onOpenDetails("changes")}>Resolve…</button>
+              <button onClick={() => onOpenDetails("changes")}>Resolve</button>
             </div>
           )}
           {followUp && (
@@ -209,27 +209,14 @@ export function RepoRow({
             </div>
           )}
           {commitMessage !== undefined && (
-            <form
-              className="inline-actions"
-              onSubmit={(event) => {
-                event.preventDefault();
-                submitCommit();
-              }}
-            >
-              <input
-                autoFocus
-                aria-label={`Commit message for ${name}`}
-                placeholder="Commit message"
-                value={commitMessage}
-                onChange={(event) => setCommitMessage(event.target.value)}
-              />
-              <button type="submit" disabled={!commitMessage.trim()}>
-                Commit
-              </button>
-              <button type="button" onClick={() => setCommitMessage(undefined)}>
-                Cancel
-              </button>
-            </form>
+            <CommitDialog
+              name={name}
+              path={repo.path}
+              value={commitMessage}
+              onChange={setCommitMessage}
+              onSubmit={() => submitCommit(commitMessage)}
+              onClose={() => setCommitMessage(undefined)}
+            />
           )}
         </td>
         <td>
@@ -249,5 +236,80 @@ export function RepoRow({
         </tr>
       )}
     </>
+  );
+}
+
+function CommitDialog({
+  name,
+  path,
+  value,
+  onChange,
+  onSubmit,
+  onClose,
+}: {
+  name: string;
+  path: string;
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+  onClose: () => void;
+}) {
+  const heading = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    const opener = document.activeElement;
+    element?.showModal();
+    input.current?.focus();
+    return () => {
+      element?.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+
+  return (
+    <dialog
+      className="review-dialog"
+      ref={dialog}
+      aria-labelledby={heading}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit();
+        }}
+      >
+        <header>
+          <h2 id={heading}>Commit changes in {name}</h2>
+          <p className="muted">
+            <code>{path}</code>
+          </p>
+        </header>
+        <div className="review-body">
+          <input
+            ref={input}
+            className="commit-dialog-input"
+            aria-label={`Commit message for ${name}`}
+            placeholder="Commit message"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        </div>
+        <footer>
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary-button" disabled={!value.trim()}>
+            Commit
+          </button>
+        </footer>
+      </form>
+    </dialog>
   );
 }
