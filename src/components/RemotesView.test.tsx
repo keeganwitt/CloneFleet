@@ -72,6 +72,20 @@ describe("RemotesView", () => {
     expect(screen.getByText("OK")).toBeInTheDocument();
   });
 
+  it("checks a single repository's remotes from its table row", async () => {
+    const user = userEvent.setup();
+    const calls = mockRemotes();
+    renderView();
+    expect(await screen.findByText("git@github.com:me/web.git")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Check remotes for api (origin)" }));
+    expect(await screen.findByText("Moved")).toBeInTheDocument();
+    expect(calls.filter((c) => c.cmd === "check_remotes").map((c) => c.args)).toEqual([
+      { path: "/src/api" },
+    ]);
+    expect(screen.getAllByText("Not checked")).toHaveLength(2);
+  });
+
   it("updates moved remotes to their redirect targets", async () => {
     const user = userEvent.setup();
     mockRemotes();

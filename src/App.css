@@ -1210,6 +1210,11 @@ h3 .repo-path {
   color: var(--text);
 }
 
+.commit-dialog-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .list-toolbar input:not([type="checkbox"]),
 .list-toolbar select,
 .list-toolbar button:not(.link) {
