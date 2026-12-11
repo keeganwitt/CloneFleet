@@ -366,7 +366,7 @@ function App() {
                 : "No git repositories found in the open directories."}
             </p>
             <button className="primary-button" onClick={manager.addDirectories}>
-              Add directory…
+              Add directory
             </button>
           </div>
         ) : (
@@ -424,7 +424,7 @@ function App() {
                   commits to push
                   {forcedPushes > 0 && ` (${forcedPushes} need a force push)`}.
                 </span>
-                <button onClick={() => push(pendingPushes, true)}>Push all…</button>
+                <button onClick={() => push(pendingPushes, true)}>Push all</button>
               </div>
             )}
 

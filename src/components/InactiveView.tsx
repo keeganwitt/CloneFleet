@@ -302,7 +302,7 @@ export function InactiveView({ paths, onRemoved }: Props) {
         analyzeDisabled={analyzing || present.length === 0}
         onAnalyze={() => void analyze(present)}
         onCancel={analyzing ? cancelAnalyze : undefined}
-        reviewLabel={`Review ${plural(targets.length, "clone")}…`}
+        reviewLabel={`Review ${plural(targets.length, "clone")}`}
         onReview={() => openReview(targets.map(([repo]) => repo))}
         onClear={() => setSelected(new Set())}
       >

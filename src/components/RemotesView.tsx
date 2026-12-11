@@ -243,7 +243,7 @@ export function RemotesView({ paths, runJobs }: Props) {
               </button>
             )}
             <button onClick={() => setEditing((current) => !current)} aria-expanded={editing}>
-              {editing ? "Close URL editor" : "Edit URLs…"}
+              {editing ? "Close URL editor" : "Edit URLs"}
             </button>
           </div>
         </div>

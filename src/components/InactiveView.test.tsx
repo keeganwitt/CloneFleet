@@ -175,7 +175,7 @@ describe("InactiveView", () => {
     expect(calls.some((c) => c.cmd === "review_clone")).toBe(false);
 
     await user.click(screen.getByLabelText("Select all shown clones"));
-    await user.click(screen.getByRole("button", { name: "Review 2 clones…" }));
+    await user.click(screen.getByRole("button", { name: "Review 2 clones" }));
     const dialog = screen.getByRole("dialog", { name: "Review clones to move to Trash" });
     const confirmButton = within(dialog).getByRole("button", { name: "Move 2 clones to Trash" });
     await waitFor(() => expect(confirmButton).toBeEnabled());
@@ -214,7 +214,7 @@ describe("InactiveView", () => {
     await waitFor(() => expect(rowNames()).toEqual(["abandoned", "risky"]));
 
     await user.click(screen.getByLabelText("Select abandoned"));
-    await user.click(screen.getByRole("button", { name: "Review 1 clone…" }));
+    await user.click(screen.getByRole("button", { name: "Review 1 clone" }));
     await user.click(screen.getByRole("button", { name: "Back to selection" }));
 
     expect(screen.getByLabelText("Select abandoned")).toBeChecked();

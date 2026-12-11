@@ -295,7 +295,7 @@ export function CleanupView({ paths, initialCategory, onChanged, onOpenBranch }:
           }
         }}
         analyzeDisabled={loading > 0}
-        reviewLabel={`Review ${plural(targets.length, "item")}…`}
+        reviewLabel={`Review ${plural(targets.length, "item")}`}
         onClear={() => setSelected(new Set())}
         onReview={() => setReview(targets)}
       >

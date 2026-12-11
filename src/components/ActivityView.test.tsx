@@ -67,7 +67,7 @@ describe("ActivityView", () => {
     });
     seed();
     render(<ActivityView />);
-    await user.click(screen.getByRole("button", { name: "Save log…" }));
+    await user.click(screen.getByRole("button", { name: "Save log" }));
 
     expect(await screen.findByText("Saved 2 entries")).toBeInTheDocument();
     const saved = calls.find((c) => c.cmd === "save_text_file")?.args;

@@ -108,7 +108,7 @@ describe("RemotesView", () => {
     const user = userEvent.setup();
     mockRemotes();
     const runJobs = renderView();
-    await user.click(screen.getByRole("button", { name: "Edit URLs…" }));
+    await user.click(screen.getByRole("button", { name: "Edit URLs" }));
     await user.type(await screen.findByLabelText("Find"), "old-org");
     await user.type(screen.getByLabelText("Replace with"), "new-org");
 
@@ -138,7 +138,7 @@ describe("RemotesView", () => {
     await user.selectOptions(screen.getByLabelText("Filter by remote name"), "upstream");
     expect(screen.queryByText("git@github.com:me/web.git")).not.toBeInTheDocument();
     expect(screen.getByText("1 of 3 remotes")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Edit URLs…" }));
+    await user.click(screen.getByRole("button", { name: "Edit URLs" }));
     await user.type(screen.getByLabelText("Find"), "old-org");
     await user.type(screen.getByLabelText("Replace with"), "new-org");
     expect(
@@ -175,7 +175,7 @@ describe("RemotesView", () => {
       { status: "succeeded", message: "Updated" },
       { status: "failed", message: "Could not write the repository configuration" },
     ]);
-    await user.click(screen.getByRole("button", { name: "Edit URLs…" }));
+    await user.click(screen.getByRole("button", { name: "Edit URLs" }));
     await user.type(screen.getByLabelText("Find"), "old-org");
     await user.type(screen.getByLabelText("Replace with"), "new-org");
     await user.click(screen.getByRole("button", { name: "Apply 2 changes" }));
@@ -186,7 +186,7 @@ describe("RemotesView", () => {
     const user = userEvent.setup();
     mockRemotes({ confirmed: false });
     const runJobs = renderView();
-    await user.click(screen.getByRole("button", { name: "Edit URLs…" }));
+    await user.click(screen.getByRole("button", { name: "Edit URLs" }));
     await user.click(await screen.findByRole("radio", { name: "HTTPS → SSH" }));
     const planned = screen.getByRole("list", { name: "Planned URL changes" });
     expect(planned).toHaveTextContent("git@github.com:old-org/api.git");

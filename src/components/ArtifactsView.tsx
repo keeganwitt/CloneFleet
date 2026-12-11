@@ -119,7 +119,7 @@ export function ArtifactsView({ paths, scans, onRescan }: Props) {
           setSelected(new Set());
           void onRescan(paths);
         }}
-        reviewLabel={`Review ${directories(targets.length)}…`}
+        reviewLabel={`Review ${directories(targets.length)}`}
         onClear={() => setSelected(new Set())}
         onReview={() => {
           setRemoval("trash");

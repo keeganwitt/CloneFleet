@@ -37,7 +37,7 @@ function followUpLabel(action: Action): string {
   switch (action.type) {
     case "push":
       return action.plan.force
-        ? `Force push to ${action.plan.remote}…`
+        ? `Force push to ${action.plan.remote}`
         : `Push to ${action.plan.remote}`;
     case "renameBranch":
       return `Rename ${action.from} → ${action.to}`;
@@ -185,7 +185,7 @@ export function RepoRow({
           {canResolveChanges && (
             <div className="inline-actions">
               <button onClick={() => onAction({ type: "stash" })}>Stash</button>
-              <button onClick={() => setCommitMessage("")}>Commit…</button>
+              <button onClick={() => setCommitMessage("")}>Commit</button>
             </div>
           )}
           {canResolveDiverged && (
@@ -200,7 +200,7 @@ export function RepoRow({
           )}
           {hasOperation && (
             <div className="inline-actions">
-              <button onClick={() => onOpenDetails("changes")}>Resolve…</button>
+              <button onClick={() => onOpenDetails("changes")}>Resolve</button>
             </div>
           )}
           {followUp && (

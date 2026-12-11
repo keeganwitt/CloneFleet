@@ -64,7 +64,7 @@ describe("SettingsDialog", () => {
     render(<SettingsDialog view={view} onSave={onSave} onClose={() => {}} />);
 
     await user.click(screen.getByRole("radio", { name: "Use a specific git" }));
-    await user.click(screen.getByRole("button", { name: "Browse…" }));
+    await user.click(screen.getByRole("button", { name: "Browse" }));
     expect(screen.getByLabelText("Git location")).toHaveValue("/custom/git");
     await user.click(screen.getByRole("button", { name: "Test" }));
     expect(await screen.findByRole("status")).toHaveTextContent("git version 2.40.0");
