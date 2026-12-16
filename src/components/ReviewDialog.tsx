@@ -1,20 +1,20 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-interface Props {
+type Props = {
   title: string;
   summary?: string;
   children: ReactNode;
-  confirmLabel: string;
+  closeLabel?: string;
   confirmDisabled?: boolean;
   danger?: boolean;
-  onConfirm: () => void;
   onClose: () => void;
-}
+} & ({ confirmLabel: string; onConfirm: () => void } | { confirmLabel?: never; onConfirm?: never });
 
 export function ReviewDialog({
   title,
   summary,
   children,
+  closeLabel = "Back to selection",
   confirmLabel,
   confirmDisabled,
   danger,
@@ -23,13 +23,13 @@ export function ReviewDialog({
 }: Props) {
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const back = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const element = dialog.current;
     const opener = document.activeElement;
     element?.showModal();
-    back.current?.focus();
+    closeButton.current?.focus();
     return () => {
       element?.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
@@ -52,17 +52,19 @@ export function ReviewDialog({
       </header>
       <div className="review-body">{children}</div>
       <footer>
-        <button type="button" ref={back} onClick={onClose}>
-          Back to selection
+        <button type="button" ref={closeButton} onClick={onClose}>
+          {closeLabel}
         </button>
-        <button
-          type="button"
-          className={danger ? "danger-button" : "primary-button"}
-          disabled={confirmDisabled}
-          onClick={onConfirm}
-        >
-          {confirmLabel}
-        </button>
+        {onConfirm && (
+          <button
+            type="button"
+            className={danger ? "danger-button" : "primary-button"}
+            disabled={confirmDisabled}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </button>
+        )}
       </footer>
     </dialog>
   );
