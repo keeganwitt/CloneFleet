@@ -103,9 +103,13 @@ function matchesSync(summary: RepoSummary, filter: SyncFilter): boolean {
 }
 
 function matchesSearch(repo: RepoState, search: string): boolean {
-  const terms = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = search.toLowerCase().replaceAll("\\", "/").split(/\s+/).filter(Boolean);
   if (terms.length === 0) return true;
-  const haystack = [basename(repo.path), repo.path, repo.summary?.branch ?? ""]
+  const haystack = [
+    basename(repo.path),
+    repo.path.replaceAll("\\", "/"),
+    repo.summary?.branch ?? "",
+  ]
     .join("\n")
     .toLowerCase();
   return terms.every((term) => haystack.includes(term));

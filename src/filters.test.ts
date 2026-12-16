@@ -38,6 +38,13 @@ describe("search", () => {
   it("matches by path when the summary has not loaded", () => {
     expect(matches(repo("/work/widgets"), { search: "widgets" })).toBe(true);
   });
+
+  it("matches a parent path with either path separator", () => {
+    const r = repo("C:\\src\\Client Projects\\Widgets");
+    expect(matches(r, { search: "src/CLIENT projects widgets" })).toBe(true);
+    expect(matches(r, { search: "src\\client projects" })).toBe(true);
+    expect(matches(r, { search: "src/personal projects" })).toBe(false);
+  });
 });
 
 describe("changes filter", () => {
