@@ -201,8 +201,11 @@ describe("InactiveView", () => {
         reviewed: { risks: activities["/p/risky"].risks, snapshot: "review-snapshot" },
       },
     ]);
-    expect(screen.getByText("Moved /p/abandoned to the Trash")).toBeInTheDocument();
     expect(screen.queryAllByRole("row")).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "View details" }));
+    expect(screen.getByRole("dialog", { name: "Cleanup results" })).toHaveTextContent(
+      "Moved /p/abandoned to the Trash",
+    );
   });
 
   it("does nothing when the confirmation is cancelled", async () => {

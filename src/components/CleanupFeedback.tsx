@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { ItemOutcome } from "../types";
+import { ReviewDialog } from "./ReviewDialog";
 
 export interface CleanupIssue {
   repo: string;
@@ -37,8 +39,10 @@ export function CleanupFeedback({
   formatResult = (result) => result.message,
   onDismissResults,
 }: Props) {
+  const [showResults, setShowResults] = useState(false);
   const warningRepos = new Set(warnings.map((w) => w.repo)).size;
   const hasFailedResult = results.some((r) => r.status === "failed");
+  const resultSummary = summarizeOutcomes(results);
 
   return (
     <>
@@ -105,22 +109,32 @@ export function CleanupFeedback({
           className={`notice cleanup-banner${hasFailedResult ? " error" : ""}`}
           role={hasFailedResult ? "alert" : "status"}
         >
-          <details>
-            <summary>{summarizeOutcomes(results)}</summary>
-            <ul className="cleanup-banner-list">
-              {results.map((result, index) => (
-                <li key={`${result.item}:${index}`} className={`outcome-${result.status}`}>
-                  {formatResult(result)}
-                </li>
-              ))}
-            </ul>
-          </details>
+          <span>{resultSummary}</span>
+          <button type="button" aria-haspopup="dialog" onClick={() => setShowResults(true)}>
+            View details
+          </button>
           {onDismissResults && (
             <button onClick={onDismissResults} aria-label="Close results">
               Close
             </button>
           )}
         </div>
+      )}
+      {showResults && results.length > 1 && (
+        <ReviewDialog
+          title="Cleanup results"
+          summary={resultSummary}
+          closeLabel="Close"
+          onClose={() => setShowResults(false)}
+        >
+          <ul className="review-targets">
+            {results.map((result, index) => (
+              <li key={`${result.item}:${index}`} className={`outcome-${result.status}`}>
+                {formatResult(result)}
+              </li>
+            ))}
+          </ul>
+        </ReviewDialog>
       )}
     </>
   );

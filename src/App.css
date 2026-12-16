@@ -270,9 +270,8 @@ details.cleanup-banner {
   display: block;
 }
 
-.cleanup-banner > details {
+.cleanup-banner > span {
   flex: 1;
-  min-width: 0;
 }
 
 .cleanup-banner summary {

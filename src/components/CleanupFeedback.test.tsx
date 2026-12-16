@@ -66,4 +66,33 @@ describe("CleanupFeedback", () => {
     await user.click(screen.getByRole("button", { name: "Close results" }));
     expect(onDismiss).toHaveBeenCalledOnce();
   });
+
+  it("shows bulk worktree results in a dialog and returns focus to the opener", async () => {
+    const user = userEvent.setup();
+    render(
+      <CleanupFeedback
+        errors={[]}
+        results={Array.from({ length: 102 }, (_, index) => ({
+          item: `worktree-${index + 1}`,
+          status: "succeeded",
+          message: `Removed worktree ${index + 1}`,
+        }))}
+      />,
+    );
+
+    const banner = screen.getByRole("status");
+    expect(banner).toHaveTextContent("102 succeeded");
+    expect(screen.queryByText("Removed worktree 102")).not.toBeInTheDocument();
+
+    const opener = screen.getByRole("button", { name: "View details" });
+    await user.click(opener);
+
+    const dialog = screen.getByRole("dialog", { name: "Cleanup results" });
+    expect(banner).not.toContainElement(dialog);
+    expect(dialog).toHaveTextContent("Removed worktree 102");
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
 });
