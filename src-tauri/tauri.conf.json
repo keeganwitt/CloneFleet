@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "CloneFleet",
+        "maximized": true,
         "width": 1100,
         "height": 700,
         "minWidth": 800,
