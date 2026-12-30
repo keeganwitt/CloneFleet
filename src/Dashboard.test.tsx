@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import App from "./App";
-import type { Action, RepoHealth, RepoSummary } from "./types";
+import type { Action, BranchReport, CleanupResult, RepoHealth, RepoSummary } from "./types";
 
 const clean: RepoSummary = {
   branch: "main",
@@ -43,7 +43,23 @@ const healths: Record<string, Partial<RepoHealth>> = {
   "/src/docs": { mergedBranches: 1, unpushedBranches: 1 },
 };
 
-function mockFleet({ summaries: repoSummaries = summaries, healths: repoHealth = healths } = {}) {
+const emptyBranchReport: BranchReport = {
+  defaultBranch: "main",
+  bases: [],
+  branches: [],
+  worktrees: [],
+  warnings: [],
+};
+
+function mockFleet({
+  summaries: repoSummaries = summaries,
+  healths: repoHealth = healths,
+  analyzeBranches = (): BranchReport | Promise<BranchReport> => emptyBranchReport,
+}: {
+  summaries?: typeof summaries;
+  healths?: typeof healths;
+  analyzeBranches?: (path: string, fetch: boolean) => BranchReport | Promise<BranchReport>;
+} = {}) {
   const calls: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC((cmd, payload) => {
     const args = (payload ?? {}) as Record<string, unknown>;
@@ -104,7 +120,18 @@ function mockFleet({ summaries: repoSummaries = summaries, healths: repoHealth =
           commands: [],
         };
       case "analyze_branches":
-        return { defaultBranch: "main", bases: [], branches: [], worktrees: [], warnings: [] };
+        return analyzeBranches(path, args.fetch === true);
+      case "delete_branches": {
+        const branches = args.branches as string[];
+        repoHealth[path] = {
+          ...repoHealth[path],
+          mergedBranches: (repoHealth[path]?.mergedBranches ?? 0) - branches.length,
+        };
+        return {
+          items: branches.map((item) => ({ item, status: "succeeded", message: "Deleted" })),
+          commands: [],
+        } satisfies CleanupResult;
+      }
       default:
         throw new Error(`unexpected ${cmd}`);
     }
@@ -282,6 +309,60 @@ describe("Dashboard", () => {
     expect(
       screen.getByRole("checkbox", { name: "Select /src/web/node_modules" }),
     ).not.toBeChecked();
+  });
+
+  it("updates Overview after branch deletion while Cleanup is still reanalyzing", async () => {
+    const user = userEvent.setup();
+    let finishAnalysis!: (report: BranchReport) => void;
+    const pendingAnalysis = new Promise<BranchReport>((resolve) => {
+      finishAnalysis = resolve;
+    });
+    const calls = mockFleet({
+      healths: { "/src/lib": { mergedBranches: 1 } },
+      analyzeBranches: (_, fetch) =>
+        fetch
+          ? {
+              ...emptyBranchReport,
+              branches: [
+                {
+                  name: "merged",
+                  sha: "merged-sha",
+                  upstream: null,
+                  upstreamGone: false,
+                  lastCommitUnix: clean.lastFetchUnix!,
+                  author: "Ann",
+                  subject: "Merged work",
+                  uniqueCommits: 0,
+                  containedInRemote: null,
+                  merged: { evidence: "ancestor", base: "main" },
+                  protection: null,
+                  worktree: null,
+                },
+              ],
+            }
+          : pendingAnalysis,
+    });
+    render(<App />);
+
+    try {
+      await user.click(
+        within(await overview()).getByRole("button", { name: "Review merged branches" }),
+      );
+      await user.click(await screen.findByLabelText("Select branch merged in lib"));
+      await user.click(screen.getByRole("button", { name: "Review 1 item" }));
+      await user.click(screen.getByRole("button", { name: "Delete 1 branch" }));
+      await screen.findByText("merged · Deleted");
+      await user.click(screen.getByRole("button", { name: "Overview" }));
+
+      expect(
+        within(await overview()).queryByRole("button", { name: "Review merged branches" }),
+      ).not.toBeInTheDocument();
+      expect(calls.filter(({ cmd }) => cmd === "repo_health").map(({ args }) => args.path)).toEqual(
+        [...repos, "/src/lib"],
+      );
+    } finally {
+      finishAnalysis(emptyBranchReport);
+    }
   });
 
   it("navigates between sections from the sidebar", async () => {

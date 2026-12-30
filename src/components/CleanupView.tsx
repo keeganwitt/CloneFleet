@@ -30,7 +30,7 @@ type Item = { repo: string; category: BranchCategory; eligible: boolean } & (
 interface Props {
   paths: string[];
   initialCategory?: CleanupCategory;
-  onChanged: (paths: string[]) => void;
+  onChanged: (paths: string[]) => void | Promise<void>;
   onOpenBranch?: (repo: string, branch: string) => void;
 }
 
@@ -206,8 +206,7 @@ export function CleanupView({ paths, initialCategory, onChanged, onOpenBranch }:
         }),
       );
       setSelection(approved.map(idOf), false);
-      await analyze(repos, false);
-      onChanged(repos);
+      await Promise.all([onChanged(repos), analyze(repos, false)]);
     } finally {
       setBusy(false);
     }

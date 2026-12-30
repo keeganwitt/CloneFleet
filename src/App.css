@@ -1449,8 +1449,16 @@ select {
   font-size: 13px;
 }
 
-.overview-operation > .link {
-  padding-inline: 0;
+.refresh-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  font-weight: 650;
+}
+
+.refresh-button:hover:not(:disabled) {
+  background: var(--subtle);
 }
 .dashboard-section {
   margin-bottom: 22px;
