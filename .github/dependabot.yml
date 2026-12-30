@@ -9,12 +9,16 @@ updates:
     schedule:
       interval: weekly
     groups:
-      tauri:
-        patterns: ["@tauri-apps/*"]
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
   - package-ecosystem: cargo
     directory: /src-tauri
     schedule:
       interval: weekly
     groups:
-      tauri:
-        patterns: ["tauri*"]
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
