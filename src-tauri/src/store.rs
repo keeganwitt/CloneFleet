@@ -30,7 +30,14 @@ impl BranchSettings {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowState {
+    pub size: Option<[f64; 2]>,
+    pub maximized: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
     pub roots: Vec<PathBuf>,
@@ -38,6 +45,8 @@ pub struct Config {
     pub recent: Vec<Vec<PathBuf>>,
     pub branch_settings: BTreeMap<PathBuf, BranchSettings>,
     pub settings: AppSettings,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowState>,
 }
 
 impl Config {
@@ -132,6 +141,10 @@ mod tests {
                 remember_recent: false,
                 ..AppSettings::default()
             },
+            window: Some(WindowState {
+                size: Some([1024.0, 640.5]),
+                maximized: false,
+            }),
         };
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
@@ -143,10 +156,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
         fs::write(&path, r#"{"roots":["/x"],"unknown":1}"#).unwrap();
-        assert_eq!(
-            Config::load(&path).unwrap().roots,
-            vec![PathBuf::from("/x")]
-        );
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.roots, vec![PathBuf::from("/x")]);
+        assert_eq!(config.window, None);
         fs::write(&path, "not json").unwrap();
         assert_eq!(
             Config::load(&path).unwrap_err().kind(),

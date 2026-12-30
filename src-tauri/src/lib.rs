@@ -29,7 +29,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use tauri::{Manager, State};
+use tauri::{LogicalSize, Manager, RunEvent, State, WebviewWindow, Window, WindowEvent};
 use tokio::sync::Semaphore;
 
 use actions::{Action, ActionResult, RepoSummary};
@@ -46,7 +46,7 @@ use inactive::{CloneActivity, CloneReview};
 use maintenance::SubmoduleInfo;
 use rebase::{RebaseCommit, RebasePlanEntry};
 use remote_health::{RemoteCheck, RemoteInfo};
-use store::{BranchSettings, Config};
+use store::{BranchSettings, Config, WindowState};
 use undo::UndoAction;
 use unpushed::{StashEntry, UnpushedReport};
 use workspace::WorkspaceView;
@@ -56,6 +56,7 @@ const MAX_CONCURRENT_REPOS: usize = 8;
 struct AppState {
     config_path: PathBuf,
     config: Mutex<Config>,
+    normal_window_size: Mutex<Option<[f64; 2]>>,
     repos: Mutex<BTreeSet<PathBuf>>,
     detected_git: Option<PathBuf>,
     permits: Arc<Semaphore>,
@@ -70,6 +71,7 @@ impl AppState {
         }
         Ok(Self {
             config_path,
+            normal_window_size: Mutex::new(config.window.and_then(|window| window.size)),
             config: Mutex::new(config),
             repos: Mutex::new(BTreeSet::new()),
             detected_git: app_settings::detect_git(std::env::var_os("PATH")),
@@ -824,6 +826,48 @@ fn dev_title(debug_build: bool, demo: bool) -> Option<&'static str> {
     (debug_build && !demo).then_some("CloneFleet (dev)")
 }
 
+fn restore_main_window(window: &WebviewWindow, saved: Option<WindowState>) -> tauri::Result<()> {
+    let saved_size = saved
+        .and_then(|state| state.size)
+        .filter(|size| size.iter().all(|value| value.is_finite() && *value > 0.0));
+    if let Some([width, height]) = saved_size
+        && let Err(error) = window.set_size(LogicalSize::new(width, height))
+    {
+        eprintln!("Couldn't restore the window size: {error}");
+    }
+    if saved.is_none_or(|state| state.maximized)
+        && let Err(error) = window.maximize()
+    {
+        eprintln!("Couldn't maximize the window: {error}");
+    }
+    window.show()
+}
+
+fn record_main_window(window: &Window, save: bool) -> tauri::Result<()> {
+    let state = window.state::<AppState>();
+    let maximized = window.is_maximized()?;
+    let mut size = state.normal_window_size.lock().unwrap();
+    if !maximized && !window.is_minimized()? && !window.is_fullscreen()? {
+        let logical = window
+            .inner_size()?
+            .to_logical::<f64>(window.scale_factor()?);
+        if logical.width > 0.0 && logical.height > 0.0 {
+            *size = Some([logical.width, logical.height]);
+        }
+    }
+    if save {
+        let window_state = Some(WindowState {
+            size: *size,
+            maximized,
+        });
+        let changed = state.config.lock().unwrap().window != window_state;
+        if changed && let Err(error) = state.update(|config| config.window = window_state) {
+            eprintln!("Couldn't save the window size: {error}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -834,15 +878,34 @@ pub fn run() {
                 None => app.path().app_config_dir()?,
             };
             let config_path = config_dir.join("config.json");
-            app.manage(AppState::new(config_path)?);
+            let state = AppState::new(config_path)?;
+            let saved_window = state.config.lock().unwrap().window;
+            app.manage(state);
             let is_demo = std::env::var_os(demo::DEMO_ENV).is_some();
-            if let Some(title) = dev_title(cfg!(debug_assertions), is_demo)
-                && let Some(window) = app.get_webview_window("main")
-                && let Err(error) = window.set_title(title)
-            {
-                eprintln!("Couldn't set the window title: {error}");
+            if let Some(window) = app.get_webview_window("main") {
+                if let Some(title) = dev_title(cfg!(debug_assertions), is_demo)
+                    && let Err(error) = window.set_title(title)
+                {
+                    eprintln!("Couldn't set the window title: {error}");
+                }
+                restore_main_window(&window, saved_window)?;
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                match event {
+                    WindowEvent::Resized(_) => {
+                        let _ = record_main_window(window, false);
+                    }
+                    WindowEvent::CloseRequested { .. } => {
+                        if let Err(error) = record_main_window(window, true) {
+                            eprintln!("Couldn't read the window size: {error}");
+                        }
+                    }
+                    _ => {}
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
@@ -900,8 +963,16 @@ pub fn run() {
             review_clone,
             trash_clone
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(event, RunEvent::ExitRequested { .. })
+                && let Some(window) = app.get_webview_window("main")
+                && let Err(error) = record_main_window(&window.as_ref().window(), true)
+            {
+                eprintln!("Couldn't read the window size: {error}");
+            }
+        });
 }
 
 #[cfg(test)]
