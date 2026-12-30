@@ -244,6 +244,10 @@ function App() {
 
   const navigate = (kind: PageKind) => {
     if (kind === "repos") setPathFilter(undefined);
+    if (kind === "overview") {
+      manager.setSelection([...state.selected], false);
+      setAnchor(undefined);
+    }
     setPage({ kind });
   };
 
