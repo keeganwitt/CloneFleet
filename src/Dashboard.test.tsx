@@ -113,12 +113,17 @@ function mockFleet({
               : [],
           warnings: [],
         };
-      case "run_action":
+      case "run_action": {
+        const action = args.action as Action;
+        if (action.type === "checkoutDefault") {
+          repoSummaries[path] = { ...repoSummaries[path], branch: clean.defaultBranch };
+        }
         return {
-          outcome: { status: "succeeded", message: `${(args.action as Action).type} done` },
+          outcome: { status: "succeeded", message: `${action.type} done` },
           followUp: null,
           commands: [],
         };
+      }
       case "analyze_branches":
         return analyzeBranches(path, args.fetch === true);
       case "delete_branches": {
@@ -292,6 +297,57 @@ describe("Dashboard", () => {
         "/src/docs",
       ]),
     );
+  });
+
+  it("clears the repository selection when switching from default-branch checkout to stale branch cleanup", async () => {
+    const user = userEvent.setup();
+    mockFleet({
+      summaries: { "/src/web": { branch: "feature/auth" } },
+      healths: { "/src/web": { remoteDeletedBranches: 1 } },
+      analyzeBranches: () => ({
+        ...emptyBranchReport,
+        branches: [
+          {
+            name: "old-topic",
+            sha: "old-topic-sha",
+            upstream: "origin/old-topic",
+            upstreamGone: true,
+            lastCommitUnix: clean.lastFetchUnix!,
+            author: "Ann",
+            subject: "Old topic",
+            uniqueCommits: 1,
+            containedInRemote: null,
+            merged: null,
+            protection: null,
+            worktree: null,
+          },
+        ],
+      }),
+    });
+    render(<App />);
+
+    const finding = within(await overview()).getByLabelText(
+      "1 repository not on the default branch",
+    );
+    await user.click(within(finding).getByRole("button", { name: "View repositories" }));
+    await user.click(screen.getByLabelText("Select web"));
+    await user.click(screen.getByText("More actions"));
+    await user.click(screen.getByRole("button", { name: "Check out default branch" }));
+    await user.click(screen.getByRole("button", { name: "Switch 1 repository" }));
+    await screen.findByText("No repositories match the current filters.");
+
+    await user.click(screen.getByRole("button", { name: "Overview" }));
+    await user.click(
+      within(await overview()).getByRole("button", { name: "Review stale branches" }),
+    );
+    expect(await screen.findByLabelText("Select branch old-topic in web")).not.toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Repositories" }));
+    expect(
+      screen.queryByRole("button", { name: "Clear 1 hidden selection" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByLabelText("Select web")).not.toBeChecked();
   });
 
   it("opens build cleanup from the reclaimable space card", async () => {
