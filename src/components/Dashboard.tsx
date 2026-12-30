@@ -137,7 +137,12 @@ export function Dashboard(props: Props) {
             </span>
           </div>
           <div className="overview-operation">
-            <button className="link" disabled={props.pendingScans > 0} onClick={props.onRescan}>
+            <button
+              className="refresh-button"
+              disabled={props.pendingScans > 0 || props.paths.length === 0}
+              onClick={props.onRescan}
+            >
+              <Icon name="refresh" />
               Refresh local status
             </button>
             <span className="muted" role="status" aria-label="Scan status">

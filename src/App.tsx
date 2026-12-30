@@ -175,9 +175,8 @@ function App() {
   const runFollowUp = (path: string, action: Action) =>
     action.type === "push" ? push([[path, action.plan]], false) : manager.runAction([path], action);
 
-  const changed = (paths: string[]) => {
-    void manager.refreshSummaries(paths);
-    void fleet.scan(paths);
+  const changed = async (paths: string[]) => {
+    await Promise.all([manager.refreshSummaries(paths), fleet.scan(paths)]);
   };
 
   const show = (label: string, paths: string[]) => {
@@ -261,7 +260,7 @@ function App() {
     manager.setSelection([...state.selected], false);
   };
   const refreshScope = () => {
-    changed(scopePaths);
+    void changed(scopePaths);
     void artifactScan.scan(scopePaths);
   };
 

@@ -14,8 +14,21 @@ export function useFleetScan(paths: string[]) {
   const [entries, setEntries] = useState<Record<string, ScanEntry>>({});
   const [inFlight, setInFlight] = useState<ReadonlySet<string>>(new Set());
   const requested = useRef(new Set<string>());
+  const activeRequests = useRef(new Map<string, symbol>());
 
-  const finish = useCallback((path: string, entry: ScanEntry) => {
+  const request = useCallback(async (path: string) => {
+    const requestId = Symbol();
+    activeRequests.current.set(path, requestId);
+    const entry = await api.repoHealth(path, STALE_BRANCH_DAYS).then(
+      (health): ScanEntry => ({ status: "done", health, scannedUnix: currentUnixTime() }),
+      (error): ScanEntry => ({
+        status: "error",
+        error: String(error),
+        scannedUnix: currentUnixTime(),
+      }),
+    );
+    if (activeRequests.current.get(path) !== requestId) return;
+    activeRequests.current.delete(path);
     setEntries((current) => ({ ...current, [path]: entry }));
     setInFlight((current) => {
       const next = new Set(current);
@@ -24,26 +37,6 @@ export function useFleetScan(paths: string[]) {
     });
   }, []);
 
-  const request = useCallback(
-    (path: string) =>
-      api.repoHealth(path, STALE_BRANCH_DAYS).then(
-        (health) => finish(path, { status: "done", health, scannedUnix: currentUnixTime() }),
-        (error) =>
-          finish(path, { status: "error", error: String(error), scannedUnix: currentUnixTime() }),
-      ),
-    [finish],
-  );
-
-  useEffect(() => {
-    const fresh = paths.filter((path) => !requested.current.has(path));
-    for (const path of fresh) requested.current.add(path);
-    if (fresh.length === 0) return;
-    void Promise.resolve().then(() => {
-      setInFlight((current) => new Set([...current, ...fresh]));
-      return Promise.all(fresh.map(request));
-    });
-  }, [paths, request]);
-
   const scan = useCallback(
     async (targets: string[]) => {
       setInFlight((current) => new Set([...current, ...targets]));
@@ -51,6 +44,13 @@ export function useFleetScan(paths: string[]) {
     },
     [request],
   );
+
+  useEffect(() => {
+    const fresh = paths.filter((path) => !requested.current.has(path));
+    for (const path of fresh) requested.current.add(path);
+    if (fresh.length === 0) return;
+    void Promise.resolve().then(() => scan(fresh));
+  }, [paths, scan]);
 
   const healths: Record<string, RepoHealth | undefined> = {};
   let lastScannedUnix: number | undefined;
